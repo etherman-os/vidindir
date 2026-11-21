@@ -8,7 +8,7 @@ enum LocalAssetVerifier {
               let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               values.isRegularFile == true,
               let size = values.fileSize,
-              size >= 0,
+              size > 0,
               let bookmark = DownloadRequestSnapshot.bookmark(for: url),
               !bookmark.isEmpty else {
             throw LocalAssetVerificationError.missingOutputFile
@@ -31,7 +31,7 @@ enum LocalAssetVerifier {
             var stale = false
             if let scoped = try? URL(
                 resolvingBookmarkData: bookmark,
-                options: [.withSecurityScope, .withoutUI],
+                options: [.withSecurityScope, .withoutMounting, .withoutUI],
                 relativeTo: nil,
                 bookmarkDataIsStale: &stale
             ) {
@@ -40,7 +40,7 @@ enum LocalAssetVerifier {
                 stale = false
                 if let unscoped = try? URL(
                     resolvingBookmarkData: bookmark,
-                    options: [.withoutUI],
+                    options: [.withoutMounting, .withoutUI],
                     relativeTo: nil,
                     bookmarkDataIsStale: &stale
                 ) {
@@ -53,8 +53,12 @@ enum LocalAssetVerifier {
         }
 
         return candidates.first { candidate in
-            let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey])
-            return values?.isRegularFile == true
+            let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values?.isRegularFile == true, (values?.fileSize ?? 0) > 0 else { return false }
+            var relationship = FileManager.URLRelationship.other
+            try? FileManager.default.getRelationship(&relationship, of: .trashDirectory,
+                                                     in: .userDomainMask, toItemAt: candidate)
+            return relationship != .contains
         }?.standardizedFileURL
     }
 }

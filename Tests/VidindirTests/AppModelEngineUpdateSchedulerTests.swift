@@ -131,6 +131,14 @@ struct AppModelEngineUpdateSchedulerTests {
         }
         #expect(firstCheckStarted)
 
+        fixture.model?.linkText = "https://example.com/video"
+        do {
+            try await fixture.model?.startDownload()
+            Issue.record("Download was accepted during an engine update")
+        } catch {
+            #expect(error.localizedDescription.contains("checking for updates"))
+        }
+
         for expectedSleepCount in 2...4 {
             #expect(sleeper.wakeNext())
             #expect(await eventually {
@@ -248,7 +256,7 @@ struct AppModelEngineUpdateSchedulerTests {
         fixture.model = nil
     }
 
-    @Test func activeDownloadDoesNotRetainTheModel() async {
+    @Test func activeDownloadDoesNotRetainTheModel() async throws {
         let sleeper = ControlledSchedulerSleeper()
         let probe = EngineCheckProbe()
         let manager = SchedulerEngineManager(probe: probe)
@@ -261,7 +269,7 @@ struct AppModelEngineUpdateSchedulerTests {
         defer { fixture.removeDefaults() }
 
         fixture.model?.linkText = "https://example.com/video"
-        fixture.model?.startDownload()
+        try await fixture.model?.startDownload()
         #expect(await eventually { backend.isDownloading })
 
         let weakModel = WeakReference(fixture.model)

@@ -57,3 +57,15 @@ struct AppAlert: Identifiable, Equatable {
         lhs.title == rhs.title && lhs.message == rhs.message
     }
 }
+
+extension DownloadBatchEnqueueResult {
+    func summary(unsavedCount: Int = 0) -> AppAlert? {
+        guard !skippedMediaItemIDs.isEmpty || !failures.isEmpty || unsavedCount > 0 else { return nil }
+        var details = ["Queued: \(queuedJobIDs.count)."]
+        if !skippedMediaItemIDs.isEmpty { details.append("Already on this Mac: \(skippedMediaItemIDs.count).") }
+        if unsavedCount > 0 { details.append("Could not save: \(unsavedCount).") }
+        if let first = failures.first { details.append("Could not queue: \(failures.count). \(first.summary)") }
+        return AppAlert(title: queuedJobIDs.isEmpty ? "No downloads queued" : "Downloads queued",
+                        message: details.joined(separator: " "))
+    }
+}

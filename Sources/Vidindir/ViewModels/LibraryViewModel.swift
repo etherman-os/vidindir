@@ -61,7 +61,7 @@ enum LibraryDestination: Hashable, Identifiable {
 
 struct BatchAddResult: Sendable {
     let addedItems: [LibraryItemSummary]
-    let downloadItems: [LibraryItemSummary]
+    let downloadItems: [MediaItem]
     let duplicateCount: Int
     let failedURLs: [URL]
 }
@@ -268,8 +268,9 @@ final class LibraryViewModel: ObservableObject {
                     sortOrder: sortOrder,
                     limit: Self.pageSize
                 ))
+                let checked = try await Self.checkedItems(page.items, using: downloadRepository)
                 guard loadGeneration == generation, !Task.isCancelled else { return }
-                items = page.items
+                items = checked
                 totalCount = page.totalCount
                 downloadJobs = []
             } else {
@@ -287,9 +288,10 @@ final class LibraryViewModel: ObservableObject {
                     mediaItemIDs: Set(jobs.map(\.mediaItemID)),
                     workspaceID: VidindirIdentity.personalWorkspace
                 )
+                let checked = try await Self.checkedItems(summaries, using: downloadRepository)
                 guard loadGeneration == generation, !Task.isCancelled else { return }
                 downloadJobs = jobs
-                items = summaries
+                items = checked
                 totalCount = count
             }
             if let selectedMediaItemID,
@@ -309,6 +311,23 @@ final class LibraryViewModel: ObservableObject {
             isLoading = false
             alert = AppAlert(title: "Could not load this view", message: Self.userFacingMessage(for: error))
         }
+    }
+
+    private nonisolated static func checkedItems(
+        _ items: [LibraryItemSummary], using repository: any DownloadJobRepository
+    ) async throws -> [LibraryItemSummary] {
+        var checked = items
+        for (index, item) in items.enumerated() where item.localAssetStatus == .available {
+            try Task.checkCancellation()
+            let assets = try await repository.localAssets(mediaItemID: item.id)
+            if !assets.contains(where: { LocalAssetVerifier.existingFileURL(for: $0) != nil }) {
+                checked[index] = LibraryItemSummary(
+                    mediaItem: item.mediaItem, isFavorite: item.isFavorite, collectionIDs: item.collectionIDs,
+                    localAssetStatus: .missing, latestDownloadState: item.latestDownloadState
+                )
+            }
+        }
+        return checked
     }
 
     func loadMore() {
@@ -332,12 +351,13 @@ final class LibraryViewModel: ObservableObject {
                         limit: Self.pageSize,
                         offset: self.items.count
                     ))
+                    let checked = try await Self.checkedItems(page.items, using: downloadRepository)
                     guard self.loadGeneration == generation,
                           self.destination == selectedDestination,
                           self.searchText == selectedSearchText,
                           self.sortOrder == selectedSortOrder else { return }
                     let existingIDs = Set(self.items.map(\.id))
-                    self.items.append(contentsOf: page.items.filter { !existingIDs.contains($0.id) })
+                    self.items.append(contentsOf: checked.filter { !existingIDs.contains($0.id) })
                     self.totalCount = page.totalCount
                 } else {
                     let query = DownloadJobQuery(
@@ -352,12 +372,13 @@ final class LibraryViewModel: ObservableObject {
                         mediaItemIDs: Set(jobs.map(\.mediaItemID)),
                         workspaceID: VidindirIdentity.personalWorkspace
                     )
+                    let checked = try await Self.checkedItems(summaries, using: downloadRepository)
                     guard self.loadGeneration == generation,
                           self.destination == selectedDestination,
                           self.searchText == selectedSearchText else { return }
                     self.downloadJobs.append(contentsOf: jobs)
                     let existingIDs = Set(self.items.map(\.id))
-                    self.items.append(contentsOf: summaries.filter { !existingIDs.contains($0.id) })
+                    self.items.append(contentsOf: checked.filter { !existingIDs.contains($0.id) })
                     self.totalCount = try await downloadRepository.jobCount(query)
                 }
             } catch is CancellationError {
@@ -444,6 +465,20 @@ final class LibraryViewModel: ObservableObject {
         return result
     }
 
+    func itemForDownload(
+        _ url: URL,
+        destination: SaveDestination,
+        metadata: ResolvedMediaMetadata?
+    ) async throws -> MediaItem {
+        switch try await addLink(url, destination: destination, metadata: metadata) {
+        case .saved(let item):
+            return item
+        case .duplicate(let candidates):
+            guard let existing = candidates.first?.mediaItem else { throw LibraryDomainError.recordNotFound }
+            return existing
+        }
+    }
+
     func addLinks(
         _ urls: [URL],
         destination: SaveDestination
@@ -458,7 +493,7 @@ final class LibraryViewModel: ObservableObject {
         }
 
         var addedIDs: [MediaItemID] = []
-        var orderedDownloadIDs: [MediaItemID] = []
+        var downloadItems: [MediaItem] = []
         var seenDownloadIDs = Set<MediaItemID>()
         var duplicateCount = 0
         var failedURLs: [URL] = []
@@ -472,7 +507,7 @@ final class LibraryViewModel: ObservableObject {
                 case .saved(let item):
                     addedIDs.append(item.id)
                     if seenDownloadIDs.insert(item.id).inserted {
-                        orderedDownloadIDs.append(item.id)
+                        downloadItems.append(item)
                     }
                 case .duplicate(let candidates):
                     duplicateCount += 1
@@ -481,7 +516,7 @@ final class LibraryViewModel: ObservableObject {
                         continue
                     }
                     if seenDownloadIDs.insert(existing.id).inserted {
-                        orderedDownloadIDs.append(existing.id)
+                        downloadItems.append(existing)
                     }
                 }
             } catch {
@@ -492,7 +527,7 @@ final class LibraryViewModel: ObservableObject {
         await refreshCollections()
         await reloadNow()
 
-        let summaryIDs = Set(addedIDs).union(orderedDownloadIDs)
+        let summaryIDs = Set(addedIDs)
         let summaries = (try? await libraryRepository.summaries(
             mediaItemIDs: summaryIDs,
             workspaceID: VidindirIdentity.personalWorkspace
@@ -501,7 +536,7 @@ final class LibraryViewModel: ObservableObject {
 
         let result = BatchAddResult(
             addedItems: addedIDs.compactMap { summariesByID[$0] },
-            downloadItems: orderedDownloadIDs.compactMap { summariesByID[$0] },
+            downloadItems: downloadItems,
             duplicateCount: duplicateCount,
             failedURLs: failedURLs
         )

@@ -54,7 +54,7 @@ struct QuickAddView: View {
                 metadataPreview
             }
 
-            if !duplicateCandidates.isEmpty {
+            if action == .saveOnly, !duplicateCandidates.isEmpty {
                 duplicateNotice
             }
 
@@ -124,8 +124,8 @@ struct QuickAddView: View {
             Divider()
 
             HStack {
-                if action == .downloadNow, !download.engineStatus.isReady {
-                    Label("The download engine needs setup first.", systemImage: "wrench.and.screwdriver")
+                if !isWorking, let blocker = submissionBlocker {
+                    Label(blocker, systemImage: "wrench.and.screwdriver")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -144,9 +144,11 @@ struct QuickAddView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(VidindirTheme.accent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(!parsedInput.isValid || isWorking)
+                .disabled(!parsedInput.isValid || submissionBlocker != nil)
             }
         }
+        .disabled(isWorking)
+        .interactiveDismissDisabled(isWorking)
         .padding(20)
         .frame(width: 540)
         .onAppear {
@@ -330,8 +332,12 @@ struct QuickAddView: View {
         )
     }
 
+    private var submissionBlocker: String? {
+        action == .downloadNow ? download.downloadBlocker : nil
+    }
+
     private func submit(allowDuplicate: Bool) {
-        guard parsedInput.isValid, !isWorking else { return }
+        guard parsedInput.isValid, !isWorking, submissionBlocker == nil else { return }
         if parsedInput.isBatch {
             submitBatch()
             return
@@ -340,27 +346,28 @@ struct QuickAddView: View {
         isWorking = true
         errorMessage = nil
         Task {
+            defer { isWorking = false }
             do {
-                let result = try await library.addLink(
-                    url,
-                    destination: destination,
-                    allowDuplicate: allowDuplicate,
-                    metadata: resolvedMetadata
-                )
-                switch result {
-                case .duplicate(let candidates):
-                    duplicateCandidates = candidates
-                    isWorking = false
-                case .saved:
-                    if action == .downloadNow {
-                        download.linkText = url.absoluteString
-                        library.destination = .activeDownloads
-                        download.startDownload()
+                if action == .downloadNow {
+                    let item = try await library.itemForDownload(url, destination: destination, metadata: resolvedMetadata)
+                    do {
+                        try await download.startDownload(item: item)
+                    } catch {
+                        errorMessage = "The link is in your library. Download could not start. \(error.localizedDescription)"
+                        return
                     }
-                    close()
+                    library.destination = .activeDownloads
+                } else {
+                    let result = try await library.addLink(
+                        url, destination: destination, allowDuplicate: allowDuplicate, metadata: resolvedMetadata
+                    )
+                    if case .duplicate(let candidates) = result {
+                        duplicateCandidates = candidates
+                        return
+                    }
                 }
+                close()
             } catch {
-                isWorking = false
                 errorMessage = "Vidindir could not save this link. Check the address and try again."
             }
         }
@@ -376,47 +383,51 @@ struct QuickAddView: View {
 
         Task {
             let result = await library.addLinks(urls, destination: selectedDestination)
-            isWorking = false
+            defer { isWorking = false }
 
-            if selectedAction == .downloadNow, !result.downloadItems.isEmpty {
-                library.destination = .activeDownloads
-                download.startDownloads(result.downloadItems)
-            }
-
-            if let alert = batchResultAlert(result, action: selectedAction) {
-                library.alert = alert
+            if selectedAction == .downloadNow {
+                guard !result.downloadItems.isEmpty else {
+                    errorMessage = "No links could be saved or queued."
+                    return
+                }
+                do {
+                    let queue = try await download.startDownloads(result.downloadItems)
+                    let summary = queue.summary(unsavedCount: result.failedURLs.count)
+                    if queue.queuedJobIDs.isEmpty, !queue.failures.isEmpty {
+                        errorMessage = summary?.message
+                        return
+                    }
+                    if !queue.queuedJobIDs.isEmpty { library.destination = .activeDownloads }
+                    library.alert = summary
+                } catch {
+                    errorMessage = "Downloads could not start. \(error.localizedDescription)"
+                    return
+                }
+            } else {
+                library.alert = batchSaveAlert(result)
             }
             close()
         }
     }
 
-    private func batchResultAlert(_ result: BatchAddResult, action: Action) -> AppAlert? {
+    private func batchSaveAlert(_ result: BatchAddResult) -> AppAlert? {
         let addedCount = result.addedItems.count
         let failedCount = result.failedURLs.count
 
-        switch action {
-        case .saveOnly:
-            guard result.duplicateCount > 0 || failedCount > 0 else { return nil }
-            var details: [String] = []
-            if result.duplicateCount > 0 {
-                details.append("\(result.duplicateCount) already in your library")
-            }
-            if failedCount > 0 {
-                details.append("\(failedCount) could not be saved")
-            }
-            return AppAlert(
-                title: addedCount == 0
-                    ? "No New Links Added"
-                    : "Added \(addedCount) Link\(addedCount == 1 ? "" : "s")",
-                message: details.joined(separator: "; ") + "."
-            )
-        case .downloadNow:
-            guard failedCount > 0 else { return nil }
-            return AppAlert(
-                title: result.downloadItems.isEmpty ? "No Downloads Queued" : "Some Links Could Not Be Added",
-                message: "\(failedCount) link\(failedCount == 1 ? "" : "s") could not be saved. The remaining items can continue through the download queue."
-            )
+        guard result.duplicateCount > 0 || failedCount > 0 else { return nil }
+        var details: [String] = []
+        if result.duplicateCount > 0 {
+            details.append("\(result.duplicateCount) already in your library")
         }
+        if failedCount > 0 {
+            details.append("\(failedCount) could not be saved")
+        }
+        return AppAlert(
+            title: addedCount == 0
+                ? "No New Links Added"
+                : "Added \(addedCount) Link\(addedCount == 1 ? "" : "s")",
+            message: details.joined(separator: "; ") + "."
+        )
     }
 
     private func resolveCurrentLink() async {

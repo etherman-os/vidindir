@@ -33,6 +33,23 @@ struct YTDLPDownloadServiceTests {
         #expect(record.outputFileURL == artifact.resolvingSymlinksInPath())
     }
 
+    @Test func rejectsAnEmptyFileEvenWhenTheProcessReportsSuccess() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("empty.mp4")
+        try Data().write(to: file)
+        let runner = StubDownloadRunner(result: SubprocessResult(
+            exitCode: 0, terminationReason: .exit,
+            standardOutput: [#"__VIDINDIR_YTDLP__{"event":"artifact","path":"empty.mp4"}"#],
+            standardError: []
+        ))
+        let service = YTDLPDownloadService(processRunner: runner)
+        await #expect(throws: YTDLPDownloadServiceError.finalArtifactNotFound(file.resolvingSymlinksInPath())) {
+            try await service.download(request(destination: directory), tools: tools)
+        }
+    }
+
     @Test func redactsProcessFailuresAndPublishedLogs() async {
         let secretLine = "ERROR https://example.com/watch?token=private Authorization: Bearer hidden"
         let runner = StubDownloadRunner(

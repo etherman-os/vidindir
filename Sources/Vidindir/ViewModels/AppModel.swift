@@ -14,13 +14,7 @@ struct EngineUpdateSchedule: Sendable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var linkText = "" {
-        didSet {
-            if linkValidationMessage != nil {
-                linkValidationMessage = nil
-            }
-        }
-    }
+    @Published var linkText = ""
     @Published private(set) var selectedFormat: DownloadFormat
     @Published private(set) var selectedQuality: DownloadQuality
     @Published private(set) var destinationDirectory: URL
@@ -30,7 +24,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var currentTitle = ""
     @Published private(set) var currentOutputURL: URL?
     @Published private(set) var processLog = ""
-    @Published private(set) var linkValidationMessage: String?
     @Published private(set) var isInstallingTools = false
     @Published private(set) var toolInstallStatus = "Checking required tools…"
     @Published private(set) var isCheckingEngineUpdates = false
@@ -50,7 +43,7 @@ final class AppModel: ObservableObject {
     private let engineUpdateSchedule: EngineUpdateSchedule
     private let downloadCoordinator: DownloadCoordinator?
     private var downloadTask: Task<Void, Never>?
-    private var enqueueTask: Task<Void, Never>?
+    private var failedJobID: DownloadJobID?
     private var coordinatorEventsTask: Task<Void, Never>?
     private var installTask: Task<Void, Never>?
     private var installOperationID: UUID?
@@ -86,7 +79,6 @@ final class AppModel: ObservableObject {
 
     deinit {
         downloadTask?.cancel()
-        enqueueTask?.cancel()
         coordinatorEventsTask?.cancel()
         installTask?.cancel()
         engineUpdateTask?.cancel()
@@ -101,6 +93,7 @@ final class AppModel: ObservableObject {
         engineManager.canPrepareAutomatically
             && !phase.isBusy
             && !downloadBackend.isDownloading
+            && !isEnqueuingDownload
             && !hasPendingDownloads
             && !isInstallingTools
             && !isCheckingEngineUpdates
@@ -206,39 +199,26 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startDownload(mediaItemID: MediaItemID? = nil) {
-        guard !isEnqueuingDownload,
-              (downloadCoordinator != nil || !phase.isBusy),
-              !isCheckingEngineUpdates else { return }
-        guard engineStatus.isReady else {
-            alert = AppAlert(
-                title: "Tools are not ready",
-                message: "Prepare the missing tools before starting a download."
-            )
-            return
+    var downloadBlocker: String? {
+        if isCheckingEngineUpdates { return "The download engine is checking for updates. Try again when it finishes." }
+        if isInstallingTools || !engineStatus.isReady { return "Prepare the download engine before starting a download." }
+        if isEnqueuingDownload { return "Another request is being added to the queue. Try again in a moment." }
+        if downloadCoordinator == nil && phase.isBusy { return "Wait for the current download to finish." }
+        if !FileManager.default.isWritableFile(atPath: destinationDirectory.path) {
+            return "Choose a writable download folder and try again."
         }
+        return nil
+    }
 
-        let request: DownloadRequest
-        do {
-            request = try DownloadRequest(
-                urlString: linkText,
-                format: selectedFormat,
-                quality: selectedQuality,
-                destinationDirectory: destinationDirectory
-            )
-            try request.validateForDownload()
-        } catch {
-            linkValidationMessage = "Enter a valid http or https link."
-            return
-        }
-
-        guard FileManager.default.isWritableFile(atPath: destinationDirectory.path) else {
-            alert = AppAlert(
-                title: "Folder is not writable",
-                message: "Choose another download folder and try again."
-            )
-            return
-        }
+    func startDownload(item: MediaItem? = nil) async throws {
+        if let downloadBlocker { throw DownloadSubmissionError(message: downloadBlocker) }
+        let request = try DownloadRequest(
+            urlString: item?.sourceURL.absoluteString ?? linkText,
+            format: selectedFormat,
+            quality: selectedQuality,
+            destinationDirectory: destinationDirectory
+        )
+        try request.validateForDownload()
 
         _ = try? preferences.remember(
             format: selectedFormat,
@@ -246,21 +226,19 @@ final class AppModel: ObservableObject {
         )
 
         if let downloadCoordinator {
-            enqueue(
-                request,
-                mediaItemID: mediaItemID,
-                using: downloadCoordinator
-            )
+            isEnqueuingDownload = true
+            defer { isEnqueuingDownload = false }
+            try await downloadCoordinator.enqueue(request, mediaItemID: item?.id)
             return
         }
 
+        linkText = request.sourceURL.absoluteString
         isDownloadOperationActive = true
         phase = .preparing
         metrics = .empty
         currentTitle = request.sourceURL.host ?? "Media"
         currentOutputURL = nil
         processLog = ""
-        linkValidationMessage = nil
         let backend = downloadBackend
         downloadTask = Task { [weak self, backend] in
             do {
@@ -312,30 +290,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startDownloads(_ items: [LibraryItemSummary]) {
-        guard !items.isEmpty,
-              !isEnqueuingDownload,
-              !isCheckingEngineUpdates else { return }
-        guard engineStatus.isReady else {
-            alert = AppAlert(
-                title: "Tools are not ready",
-                message: "Prepare the missing tools before queueing this collection."
-            )
-            return
-        }
+    func startDownloads(_ items: [MediaItem]) async throws -> DownloadBatchEnqueueResult {
+        if let downloadBlocker { throw DownloadSubmissionError(message: downloadBlocker) }
         guard let downloadCoordinator else {
-            alert = AppAlert(
-                title: "Download queue is unavailable",
-                message: "The library database must be available to download a collection."
-            )
-            return
-        }
-        guard FileManager.default.isWritableFile(atPath: destinationDirectory.path) else {
-            alert = AppAlert(
-                title: "Folder is not writable",
-                message: "Choose another download folder and try again."
-            )
-            return
+            throw DownloadSubmissionError(message: "The download queue is unavailable.")
         }
 
         _ = try? preferences.remember(
@@ -345,7 +303,7 @@ final class AppModel: ObservableObject {
         let entries = items.map { item in
             DownloadBatchEntry(
                 request: DownloadRequest(
-                    sourceURL: item.mediaItem.sourceURL,
+                    sourceURL: item.sourceURL,
                     format: selectedFormat,
                     quality: selectedQuality,
                     destinationDirectory: destinationDirectory
@@ -355,30 +313,18 @@ final class AppModel: ObservableObject {
         }
 
         isEnqueuingDownload = true
-        enqueueTask = Task { [weak self, downloadCoordinator] in
-            let result = await downloadCoordinator.enqueueBatch(entries)
-            guard let self else { return }
-            let queuedCount = result.queuedJobIDs.count
-            let skippedCount = result.skippedMediaItemIDs.count
-            let failedCount = result.failures.count
-            if skippedCount > 0 || failedCount > 0 {
-                var details = ["Queued \(queuedCount)", "already downloaded \(skippedCount)"]
-                if failedCount > 0 {
-                    details.append("could not queue \(failedCount)")
-                }
-                var message = details.joined(separator: "; ") + "."
-                if let firstFailure = result.failures.first?.summary {
-                    message += " \(firstFailure)"
-                }
-                self.alert = AppAlert(
-                    title: queuedCount == 0
-                        ? "No new downloads queued"
-                        : "Collection queued",
-                    message: message
-                )
+        defer { isEnqueuingDownload = false }
+        return await downloadCoordinator.enqueueBatch(entries)
+    }
+
+    func retryFailedDownload() {
+        if let failedJobID {
+            retryDownload(failedJobID)
+        } else {
+            Task {
+                do { try await startDownload() }
+                catch { alert = AppAlert(title: "Could not start download", message: error.localizedDescription) }
             }
-            self.isEnqueuingDownload = false
-            self.enqueueTask = nil
         }
     }
 
@@ -409,6 +355,7 @@ final class AppModel: ObservableObject {
     func prepareEngine() {
         guard !phase.isBusy,
               !downloadBackend.isDownloading,
+              !isEnqueuingDownload,
               !hasPendingDownloads,
               !isInstallingTools,
               !isCheckingEngineUpdates else { return }
@@ -485,34 +432,6 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    private func enqueue(
-        _ request: DownloadRequest,
-        mediaItemID: MediaItemID?,
-        using coordinator: DownloadCoordinator
-    ) {
-        isEnqueuingDownload = true
-        linkValidationMessage = nil
-        enqueueTask = Task { [weak self, coordinator] in
-            do {
-                _ = try await coordinator.enqueue(
-                    request,
-                    mediaItemID: mediaItemID
-                )
-                guard let self else { return }
-                self.linkText = ""
-            } catch {
-                guard let self else { return }
-                self.alert = AppAlert(
-                    title: "Could not queue the download",
-                    message: error.localizedDescription
-                )
-            }
-            guard let self else { return }
-            self.isEnqueuingDownload = false
-            self.enqueueTask = nil
-        }
-    }
-
     private func startDownloadCoordinator() {
         guard coordinatorEventsTask == nil,
               let downloadCoordinator else { return }
@@ -532,10 +451,15 @@ final class AppModel: ObservableObject {
             hasPendingDownloads = false
 
         case .queued:
+            if currentDownloadJobID == nil {
+                phase = .idle
+                currentOutputURL = nil
+            }
             hasPendingDownloads = true
             downloadActivityRevision &+= 1
 
         case .started(let jobID, let request):
+            failedJobID = nil
             currentDownloadJobID = jobID
             hasPendingDownloads = true
             isDownloadOperationActive = true
@@ -559,6 +483,7 @@ final class AppModel: ObservableObject {
 
         case .failed(let jobID, let message):
             guard currentDownloadJobID == jobID || currentDownloadJobID == nil else { return }
+            failedJobID = jobID
             finishFailure(message)
             if currentDownloadJobID == jobID {
                 currentDownloadJobID = nil
@@ -610,6 +535,7 @@ final class AppModel: ObservableObject {
         guard engineUpdateTask == nil,
               !phase.isBusy,
               !downloadBackend.isDownloading,
+              !isEnqueuingDownload,
               !hasPendingDownloads,
               !isInstallingTools else { return }
 
@@ -759,4 +685,9 @@ extension AppModel: AppUpdateActivityProviding {
         .map { _ in () }
         .eraseToAnyPublisher()
     }
+}
+
+private struct DownloadSubmissionError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }

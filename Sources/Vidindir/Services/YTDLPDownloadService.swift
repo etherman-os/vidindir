@@ -128,11 +128,9 @@ public final class YTDLPDownloadService: @unchecked Sendable {
             throw error
         }
 
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(
-            atPath: finalArtifact.path,
-            isDirectory: &isDirectory
-        ), !isDirectory.boolValue else {
+        let attributes = try? fileManager.attributesOfItem(atPath: finalArtifact.path)
+        guard attributes?[.type] as? FileAttributeType == .typeRegular,
+              let size = attributes?[.size] as? NSNumber, size.int64Value > 0 else {
             let error = YTDLPDownloadServiceError.finalArtifactNotFound(finalArtifact)
             state.finish(with: .failed(error.localizedDescription))
             throw error
@@ -199,7 +197,7 @@ public enum YTDLPDownloadServiceError: LocalizedError, Equatable, Sendable {
         case .missingFinalArtifact:
             return "The downloader finished without reporting the saved file."
         case .finalArtifactNotFound(let url):
-            return "The downloader reported a file that does not exist: \(url.lastPathComponent)"
+            return "The downloader could not verify a nonempty media file: \(url.lastPathComponent)"
         }
     }
 }

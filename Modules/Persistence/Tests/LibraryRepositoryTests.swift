@@ -259,15 +259,14 @@ struct LibraryRepositoryTests {
         #expect(try await fixture.repository.page(
             LibraryQuery(searchText: "delete")
         ).totalCount == 0)
-        let stored: Row? = try fixture.database.pool.read { db in
-            try Row.fetchOne(
+        let (revision, deletedAt): (Int64?, Int64?) = try await fixture.database.pool.read { db in
+            let stored = try Row.fetchOne(
                 db,
                 sql: "SELECT revision, deleted_at FROM media_items WHERE id = ?",
                 arguments: [item.id.description]
             )
+            return (stored?["revision"], stored?["deleted_at"])
         }
-        let revision: Int64? = stored?["revision"]
-        let deletedAt: Int64? = stored?["deleted_at"]
         #expect(revision == 2)
         #expect(deletedAt != nil)
     }

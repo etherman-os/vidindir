@@ -111,9 +111,10 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
+                library.reload()
                 inspectClipboardIfNeeded()
             } else {
-                dismissTransientPanels()
+                compactInspectorPresented = false
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -330,15 +331,27 @@ struct ContentView: View {
     }
 
     private func startDownload(_ item: LibraryItemSummary) {
-        model.linkText = item.mediaItem.sourceURL.absoluteString
-        library.destination = .activeDownloads
-        model.startDownload(mediaItemID: item.id)
+        Task {
+            do {
+                try await model.startDownload(item: item.mediaItem)
+                library.destination = .activeDownloads
+            } catch {
+                library.alert = AppAlert(title: "Could not start download", message: error.localizedDescription)
+            }
+        }
     }
 
     private func startCollectionDownload(_ items: [LibraryItemSummary]) {
         guard !items.isEmpty else { return }
-        library.destination = .activeDownloads
-        model.startDownloads(items)
+        Task {
+            do {
+                let result = try await model.startDownloads(items.map(\.mediaItem))
+                if !result.queuedJobIDs.isEmpty { library.destination = .activeDownloads }
+                library.alert = result.summary()
+            } catch {
+                library.alert = AppAlert(title: "Could not queue downloads", message: error.localizedDescription)
+            }
+        }
     }
 
     @ViewBuilder
@@ -369,11 +382,6 @@ struct ContentView: View {
             .transition(.opacity)
             .zIndex(20)
         }
-    }
-
-    private func dismissTransientPanels() {
-        library.isQuickAddPresented = false
-        compactInspectorPresented = false
     }
 
     @ViewBuilder

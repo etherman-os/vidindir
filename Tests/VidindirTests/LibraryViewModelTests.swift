@@ -339,6 +339,29 @@ struct LibraryViewModelTests {
         #expect(model.items.map(\.id) == [charlie.id, bravo.id, alpha.id])
     }
 
+    @Test @MainActor func downloadNowReusesASavedLinkAndQueuesItsExactLibraryID() async throws {
+        let fixture = try LibraryModelFixture()
+        defer { fixture.remove() }
+        let library = fixture.makeModel()
+        let url = URL(string: "https://example.com/quick-add")!
+        let item = try await library.itemForDownload(url, destination: .inbox, metadata: nil)
+        let retry = try await library.itemForDownload(url, destination: .inbox, metadata: nil)
+        #expect(retry.id == item.id)
+        let backend = YTDLPBackend()
+        let coordinator = DownloadCoordinator(libraryRepository: fixture.libraryRepository,
+                                              downloadRepository: fixture.downloadRepository, backend: backend)
+        let suite = "vidindir.quick-add.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let download = AppModel(downloadBackend: backend, engineManager: ReadyQueueTestEngine(),
+                                preferences: DownloadPreferencesStore(defaults: defaults, fallbackDirectory: fixture.rootURL),
+                                defaults: defaults, downloadCoordinator: coordinator)
+        try await download.startDownload(item: retry)
+        let jobs = try await fixture.downloadRepository.jobs(DownloadJobQuery(states: [.queued]))
+        #expect(jobs.map(\.mediaItemID) == [item.id])
+        #expect(try await fixture.libraryRepository.page(LibraryQuery()).totalCount == 1)
+    }
+
     @Test @MainActor func batchAddSkipsLibraryDuplicatesButKeepsThemDownloadable() async throws {
         let fixture = try LibraryModelFixture()
         defer { fixture.remove() }
@@ -366,7 +389,7 @@ struct LibraryViewModelTests {
         #expect(result.addedItems.map(\.mediaItem.sourceURL) == [firstURL, secondURL])
         #expect(result.duplicateCount == 1)
         #expect(result.failedURLs.isEmpty)
-        #expect(result.downloadItems.map(\.mediaItem.sourceURL) == [firstURL, existingURL, secondURL])
+        #expect(result.downloadItems.map(\.sourceURL) == [firstURL, existingURL, secondURL])
         #expect(result.downloadItems.map(\.id).contains(existing.id))
         #expect(try await fixture.libraryRepository.page(LibraryQuery(scope: .inbox)).totalCount == 2)
         #expect(try await fixture.libraryRepository.page(LibraryQuery(scope: .all)).totalCount == 3)
@@ -482,6 +505,8 @@ struct LibraryViewModelTests {
         }
 
         try FileManager.default.removeItem(at: fileURL)
+        await model.reloadNow()
+        #expect(model.items.first { $0.id == item.id }?.localAssetStatus == .missing)
         #expect(await model.quickLookURL(for: item) == nil)
         let assets = try await fixture.downloadRepository.localAssets(mediaItemID: saved.id)
         #expect(assets.first?.status == .missing)
@@ -732,4 +757,13 @@ private struct DelayedMetadataResolver: MediaMetadataResolving {
 
 private enum LibraryModelTestError: Error {
     case expectedSaved
+}
+
+
+private final class ReadyQueueTestEngine: DownloadEngineManaging {
+    let canPrepareAutomatically = false
+    let setupGuideURL: URL? = nil
+    func currentStatus() -> DownloadEngineStatus { DownloadEngineStatus(isReady: true) }
+    func prepare(onOutput: @escaping @Sendable (String) -> Void) async throws {}
+    func checkForUpdates(force: Bool) async -> DownloadEngineUpdateResult { .upToDate(checkedAt: Date()) }
 }
