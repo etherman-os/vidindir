@@ -32,6 +32,7 @@ struct YTDLPCommandBuilderTests {
         #expect(selector.contains("vcodec^=avc1"))
         #expect(selector.contains("acodec^=mp4a"))
         #expect(!selector.contains("/bv*+ba/b"))
+        #expect(selector.hasSuffix("/b[vcodec^=?avc1][acodec^=?mp4a][ext=mp4]"))
         #expect(value(after: "--paths", in: invocation.arguments) == destination.path)
         #expect(value(after: "--merge-output-format", in: invocation.arguments) == "mp4")
         #expect(Array(invocation.arguments.suffix(2)) == ["--", sourceURL.absoluteString])

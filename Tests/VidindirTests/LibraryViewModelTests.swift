@@ -512,6 +512,61 @@ struct LibraryViewModelTests {
         #expect(assets.first?.status == .missing)
     }
 
+    @Test @MainActor func historyChecksEachOutputOfTheSameLinkIndependently() async throws {
+        let fixture = try LibraryModelFixture()
+        defer { fixture.remove() }
+        let model = fixture.makeModel()
+        let url = URL(string: "https://example.com/two-formats")!
+        let media = try await model.itemForDownload(url, destination: .libraryOnly,
+                                                    metadata: model.resolveMetadata(for: url))
+        let repository = fixture.downloadRepository
+        for format in DownloadFormat.allCases {
+            let file = fixture.rootURL.appendingPathComponent("output." + format.rawValue)
+            try Data([1, 2]).write(to: file)
+            var job = try await repository.createJob(CreateDownloadJobCommand(
+                mediaItemID: media.id, mediaKind: format == .mp4 ? .video : .audio,
+                container: format.rawValue, requestJSON: "{}", destinationBookmark: nil,
+                destinationPath: fixture.rootURL.path
+            ))
+            for state in [DownloadJobState.resolving, .ready, .queued, .downloading, .postProcessing] {
+                job = try await repository.transitionJob(id: job.id, from: job.state, to: state)
+            }
+            _ = try await repository.completeJob(id: job.id, asset: LocalAssetVerifier.verify(file))
+        }
+        model.destination = .completedDownloads
+        await model.reloadNow()
+        let video = try #require(model.downloadJobs.first { $0.container == "mp4" })
+        let audio = try #require(model.downloadJobs.first { $0.container == "mp3" })
+        let videoFile = try #require(model.verifiedFile(for: video))
+        #expect(model.verifiedFile(for: audio)?.pathExtension == "mp3")
+        try FileManager.default.removeItem(at: videoFile)
+        await model.reloadNow()
+        #expect(model.verifiedFile(for: video) == nil)
+        #expect(model.verifiedFile(for: audio)?.pathExtension == "mp3")
+        #expect(model.items.first?.localAssetStatus == .available)
+        try Data([3]).write(to: videoFile)
+        await model.reloadNow()
+        #expect(model.verifiedFile(for: video) == nil)
+    }
+
+    @Test @MainActor func newDownloadClearsAnUnrelatedSearchAndReusesCollectionLinks() async throws {
+        let fixture = try LibraryModelFixture()
+        defer { fixture.remove() }
+        let model = fixture.makeModel()
+        let url = URL(string: "https://example.com/reuse")!
+        let first = try await model.itemForDownload(url, destination: .libraryOnly, metadata: nil)
+        let collection = try #require(await model.createCollection(named: "Clips"))
+        let again = try await model.itemForDownload(url, destination: .collection(collection.id), metadata: nil)
+        #expect(first.id == again.id)
+        model.showSavedLinks(in: .collection(collection.id))
+        await model.reloadNow()
+        #expect(model.items.map(\.id) == [first.id])
+        model.searchText = "unrelated"
+        model.showDownloadQueue()
+        #expect(model.searchText.isEmpty)
+        #expect(model.destination == .activeDownloads)
+    }
+
     @Test @MainActor func activeDownloadsFollowExecutionQueueInsteadOfNewestHistoryOrder() async throws {
         let fixture = try LibraryModelFixture()
         defer { fixture.remove() }

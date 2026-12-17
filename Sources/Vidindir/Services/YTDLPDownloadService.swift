@@ -45,7 +45,20 @@ public final class YTDLPDownloadService: @unchecked Sendable {
     ) async throws -> DownloadRecord {
         try Task.checkCancellation()
         try request.validateForDownload()
-        let invocation = try commandBuilder.build(request, tools: tools)
+        // yt-dlp can emit after_move for an existing file without transferring
+        // any bytes. Only accept files created inside this run's private folder.
+        let destination = request.destinationDirectory
+        let scoped = destination.startAccessingSecurityScopedResource()
+        defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
+        let staging = destination.appendingPathComponent(".vidindir-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: staging, withIntermediateDirectories: false,
+                                        attributes: [.posixPermissions: 0o700])
+        defer { try? fileManager.removeItem(at: staging) }
+        let stagedRequest = DownloadRequest(
+            sourceURL: request.sourceURL, format: request.format,
+            quality: request.quality, destinationDirectory: staging
+        )
+        let invocation = try commandBuilder.build(stagedRequest, tools: tools)
 
         let record = DownloadRecord(
             sourceURL: request.sourceURL,
@@ -54,7 +67,7 @@ public final class YTDLPDownloadService: @unchecked Sendable {
             status: .preparing
         )
         let state = DownloadProcessState(
-            destinationDirectory: request.destinationDirectory,
+            destinationDirectory: staging,
             artifactResolver: artifactResolver,
             eventHandler: onEvent
         )
@@ -64,14 +77,7 @@ public final class YTDLPDownloadService: @unchecked Sendable {
             throw YTDLPDownloadServiceError.downloadAlreadyRunning
         }
 
-        let accessedSecurityScope = request.destinationDirectory
-            .startAccessingSecurityScopedResource()
-        defer {
-            release(active)
-            if accessedSecurityScope {
-                request.destinationDirectory.stopAccessingSecurityScopedResource()
-            }
-        }
+        defer { release(active) }
 
         state.emit(.started(record))
         let runnerTask = Task { [processRunner] in
@@ -129,19 +135,47 @@ public final class YTDLPDownloadService: @unchecked Sendable {
         }
 
         let attributes = try? fileManager.attributesOfItem(atPath: finalArtifact.path)
-        guard attributes?[.type] as? FileAttributeType == .typeRegular,
+        guard finalArtifact.pathExtension.lowercased() == request.format.fileExtension,
+              attributes?[.type] as? FileAttributeType == .typeRegular,
               let size = attributes?[.size] as? NSNumber, size.int64Value > 0 else {
-            let error = YTDLPDownloadServiceError.finalArtifactNotFound(finalArtifact)
+            let error = YTDLPDownloadServiceError.finalArtifactNotFound(
+                destination.resolvingSymlinksInPath().appendingPathComponent(finalArtifact.lastPathComponent)
+            )
             state.finish(with: .failed(error.localizedDescription))
             throw error
         }
 
         var completedRecord = record
         completedRecord.status = .completed
-        completedRecord.outputFileURL = finalArtifact
+        do {
+            try Task.checkCancellation()
+            completedRecord.outputFileURL = try publishFile(finalArtifact, to: destination)
+        } catch is CancellationError {
+            state.finish(with: .cancelled)
+            throw CancellationError()
+        } catch {
+            state.finish(with: .failed(DiagnosticRedactor().redact(error.localizedDescription)))
+            throw error
+        }
         completedRecord.finishedAt = Date()
         state.finish(with: .completed(completedRecord))
         return completedRecord
+    }
+
+    private func publishFile(_ source: URL, to destination: URL) throws -> URL {
+        let directory = destination.resolvingSymlinksInPath()
+        let base = source.deletingPathExtension().lastPathComponent
+        for number in 1...10_000 {
+            let name = number == 1 ? source.lastPathComponent : "\(base) (\(number)).\(source.pathExtension)"
+            let target = directory.appendingPathComponent(name, isDirectory: false)
+            do {
+                try fileManager.moveItem(at: source, to: target)
+                return target
+            } catch CocoaError.fileWriteFileExists {
+                continue
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
     }
 
     private static func mapRunnerError(_ error: Error) -> Error {

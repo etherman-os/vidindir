@@ -30,7 +30,7 @@ enum LibraryDestination: Hashable, Identifiable {
         case .library: "All Media"
         case .favorites: "Favorites"
         case .activeDownloads: "Active"
-        case .completedDownloads: "Completed"
+        case .completedDownloads: "History"
         case .failedDownloads: "Needs Attention"
         case .collection: "Collection"
         }
@@ -42,7 +42,7 @@ enum LibraryDestination: Hashable, Identifiable {
         case .library: "rectangle.stack"
         case .favorites: "star"
         case .activeDownloads: "arrow.down.circle"
-        case .completedDownloads: "checkmark.circle"
+        case .completedDownloads: "clock"
         case .failedDownloads: "exclamationmark.triangle"
         case .collection: "folder"
         }
@@ -116,6 +116,7 @@ final class LibraryViewModel: ObservableObject {
     }
     @Published private(set) var quickAddInitialText = ""
     @Published private(set) var items: [LibraryItemSummary] = []
+    private var verifiedFiles: [LocalAssetID: URL] = [:]
     @Published private(set) var downloadJobs: [DownloadJob] = []
     @Published private(set) var collections: [Collection] = []
     @Published private(set) var totalCount = 0
@@ -241,14 +242,38 @@ final class LibraryViewModel: ObservableObject {
         isQuickAddPresented = true
     }
 
+    func showSavedLinks(in target: SaveDestination) {
+        searchText = ""
+        switch target {
+        case .inbox: destination = .inbox
+        case .libraryOnly: destination = .library
+        case .collection(let id): destination = .collection(id)
+        }
+        reload()
+    }
+
+    func showDownloadQueue() {
+        searchText = ""
+        destination = .activeDownloads
+        reload()
+    }
+
     func reload() {
         scheduleReload(immediately: true)
     }
 
     func reloadNow() async {
+        // A metadata refresh can supersede a navigation reload while it awaits
+        // SQLite. Both callers need the replacement page before using selection.
         loadTask?.cancel()
-        loadTask = nil
-        await performReload()
+        loadTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await self?.performReload()
+        }
+        while let pending = loadTask, !Task.isCancelled {
+            await pending.value
+            if pending == loadTask { break }
+        }
     }
 
     private func performReload() async {
@@ -270,7 +295,8 @@ final class LibraryViewModel: ObservableObject {
                 ))
                 let checked = try await Self.checkedItems(page.items, using: downloadRepository)
                 guard loadGeneration == generation, !Task.isCancelled else { return }
-                items = checked
+                items = checked.items
+                verifiedFiles = checked.files
                 totalCount = page.totalCount
                 downloadJobs = []
             } else {
@@ -291,7 +317,8 @@ final class LibraryViewModel: ObservableObject {
                 let checked = try await Self.checkedItems(summaries, using: downloadRepository)
                 guard loadGeneration == generation, !Task.isCancelled else { return }
                 downloadJobs = jobs
-                items = checked
+                items = checked.items
+                verifiedFiles = checked.files
                 totalCount = count
             }
             if let selectedMediaItemID,
@@ -315,19 +342,31 @@ final class LibraryViewModel: ObservableObject {
 
     private nonisolated static func checkedItems(
         _ items: [LibraryItemSummary], using repository: any DownloadJobRepository
-    ) async throws -> [LibraryItemSummary] {
+    ) async throws -> (items: [LibraryItemSummary], files: [LocalAssetID: URL]) {
         var checked = items
+        var files: [LocalAssetID: URL] = [:]
         for (index, item) in items.enumerated() where item.localAssetStatus == .available {
             try Task.checkCancellation()
             let assets = try await repository.localAssets(mediaItemID: item.id)
-            if !assets.contains(where: { LocalAssetVerifier.existingFileURL(for: $0) != nil }) {
+            var found = false
+            for asset in assets {
+                if let file = LocalAssetVerifier.existingFileURL(for: asset) {
+                    files[asset.id] = file
+                    found = true
+                }
+            }
+            if !found {
                 checked[index] = LibraryItemSummary(
                     mediaItem: item.mediaItem, isFavorite: item.isFavorite, collectionIDs: item.collectionIDs,
                     localAssetStatus: .missing, latestDownloadState: item.latestDownloadState
                 )
             }
         }
-        return checked
+        return (checked, files)
+    }
+
+    func verifiedFile(for job: DownloadJob) -> URL? {
+        job.localAssetID.flatMap { verifiedFiles[$0] }
     }
 
     func loadMore() {
@@ -357,7 +396,8 @@ final class LibraryViewModel: ObservableObject {
                           self.searchText == selectedSearchText,
                           self.sortOrder == selectedSortOrder else { return }
                     let existingIDs = Set(self.items.map(\.id))
-                    self.items.append(contentsOf: checked.filter { !existingIDs.contains($0.id) })
+                    self.verifiedFiles.merge(checked.files) { _, new in new }
+                    self.items.append(contentsOf: checked.items.filter { !existingIDs.contains($0.id) })
                     self.totalCount = page.totalCount
                 } else {
                     let query = DownloadJobQuery(
@@ -378,7 +418,8 @@ final class LibraryViewModel: ObservableObject {
                           self.searchText == selectedSearchText else { return }
                     self.downloadJobs.append(contentsOf: jobs)
                     let existingIDs = Set(self.items.map(\.id))
-                    self.items.append(contentsOf: checked.filter { !existingIDs.contains($0.id) })
+                    self.verifiedFiles.merge(checked.files) { _, new in new }
+                    self.items.append(contentsOf: checked.items.filter { !existingIDs.contains($0.id) })
                     self.totalCount = try await downloadRepository.jobCount(query)
                 }
             } catch is CancellationError {
@@ -460,6 +501,11 @@ final class LibraryViewModel: ObservableObject {
             await reloadNow()
             if case .saved(let savedItem) = result {
                 selectedMediaItemID = savedItem.id
+                if metadata == nil, let summary = try? await libraryRepository.summaries(
+                    mediaItemIDs: [savedItem.id], workspaceID: savedItem.workspaceID
+                ).first {
+                    refreshAddedMetadataInBackground([summary])
+                }
             }
         }
         return result
@@ -475,6 +521,9 @@ final class LibraryViewModel: ObservableObject {
             return item
         case .duplicate(let candidates):
             guard let existing = candidates.first?.mediaItem else { throw LibraryDomainError.recordNotFound }
+            if case .collection(let collectionID) = destination {
+                try await addExistingMedia(existing, to: collectionID)
+            }
             return existing
         }
     }
@@ -516,6 +565,12 @@ final class LibraryViewModel: ObservableObject {
                         continue
                     }
                     if seenDownloadIDs.insert(existing.id).inserted {
+                        if case .collection(let collectionID) = destination {
+                            try await libraryRepository.setCollectionMembership(MembershipCommand(
+                                workspaceID: existing.workspaceID, mediaItemID: existing.id,
+                                collectionID: collectionID, isMember: true
+                            ))
+                        }
                         downloadItems.append(existing)
                     }
                 }
@@ -802,30 +857,30 @@ final class LibraryViewModel: ObservableObject {
     }
 
     func revealLocalFile(_ item: LibraryItemSummary) {
-        guard let downloadRepository else { return }
-        Task { [weak self] in
-            do {
-                let assets = try await downloadRepository.localAssets(mediaItemID: item.id)
-                guard let asset = assets.first(where: { $0.status == .available }),
-                      let url = LocalAssetVerifier.existingFileURL(for: asset) else {
-                    if let missing = assets.first(where: { $0.status == .available }) {
-                        _ = try await downloadRepository.markLocalAssetMissing(id: missing.id)
-                        await self?.reloadNow()
-                    }
-                    self?.alert = AppAlert(
-                        title: "Local file not found",
-                        message: "The library link is safe. Download the file again on this Mac when you need it."
-                    )
-                    return
-                }
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            } catch {
-                self?.alert = AppAlert(
-                    title: "Could not reveal the file",
-                    message: Self.userFacingMessage(for: error)
-                )
+        Task {
+            if let file = await quickLookURL(for: item) {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            } else {
+                await reportMissingFile()
             }
         }
+    }
+
+    func revealDownload(_ job: DownloadJob) {
+        Task {
+            let assets = try? await downloadRepository?.localAssets(mediaItemID: job.mediaItemID)
+            guard let asset = assets?.first(where: { $0.id == job.localAssetID }),
+                  let file = LocalAssetVerifier.existingFileURL(for: asset) else {
+                await reportMissingFile()
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        }
+    }
+
+    private func reportMissingFile() async {
+        await reloadNow()
+        alert = AppAlert(title: "File missing", message: "The link is saved. Download it again to get a new copy.")
     }
 
     private func refreshCollections() async {

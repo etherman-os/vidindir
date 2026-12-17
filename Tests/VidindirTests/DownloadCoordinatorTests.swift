@@ -126,6 +126,49 @@ struct DownloadCoordinatorTests {
         #expect(backend.startedURLs == [stale.sourceURL, pending.sourceURL])
     }
 
+    @Test func batchDoesNotMistakeAnotherFormatOrFolderForTheRequestedFile() async throws {
+        let fixture = try CoordinatorFixture()
+        defer { fixture.remove() }
+        let item = try saved(await fixture.libraryRepository.saveLink(SaveLinkCommand(
+            sourceURL: URL(string: "https://example.com/song")!, destination: .libraryOnly
+        )))
+        _ = try await fixture.completeJobWithAsset(mediaItemID: item.id, fileName: "song.mp4", createFile: true)
+        let coordinator = fixture.makeCoordinator(backend: ImmediateCoordinatorBackend())
+        for request in [
+            DownloadRequest(sourceURL: item.sourceURL, format: .mp3, destinationDirectory: fixture.rootURL),
+            DownloadRequest(sourceURL: item.sourceURL, format: .mp4,
+                            destinationDirectory: fixture.rootURL.appendingPathComponent("other")),
+            DownloadRequest(sourceURL: item.sourceURL, format: .mp4, quality: .p720,
+                            destinationDirectory: fixture.rootURL),
+        ] {
+            let result = await coordinator.enqueueBatch([DownloadBatchEntry(request: request, mediaItemID: item.id)])
+            #expect(result.skippedMediaItemIDs.isEmpty)
+            #expect(result.queuedJobIDs.count == 1)
+        }
+    }
+
+    @Test func explicitDownloadCreatesNewJobsWithoutChangingCompletedHistory() async throws {
+        let fixture = try CoordinatorFixture()
+        defer { fixture.remove() }
+        let item = try saved(await fixture.libraryRepository.saveLink(SaveLinkCommand(
+            sourceURL: URL(string: "https://example.com/again")!, destination: .libraryOnly
+        )))
+        let asset = try await fixture.completeJobWithAsset(
+            mediaItemID: item.id, fileName: "original.mp4", createFile: true
+        )
+        let coordinator = fixture.makeCoordinator(backend: ImmediateCoordinatorBackend())
+        let repo = fixture.downloadRepository
+        let original = try #require(await repo.jobs(DownloadJobQuery(states: [.completed])).first)
+        let result = await coordinator.enqueueBatch([
+            DownloadBatchEntry(request: fixture.request(url: item.sourceURL), mediaItemID: item.id)
+        ], skipMatchingFiles: false)
+        #expect(result.queuedJobIDs.count == 1)
+        let retryID = try await coordinator.retry(original.id)
+        #expect(retryID != original.id)
+        #expect(try await repo.job(id: retryID).requestJSON == original.requestJSON)
+        #expect(try await repo.job(id: original.id).localAssetID == asset.id)
+    }
+
     @Test func batchContinuesAfterRelaunchInterruptsTheInflightItem() async throws {
         let fixture = try CoordinatorFixture()
         defer { fixture.remove() }

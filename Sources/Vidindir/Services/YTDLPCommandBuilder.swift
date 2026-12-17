@@ -96,8 +96,11 @@ public struct YTDLPCommandBuilder: Sendable {
         let audioFilters = "[acodec^=mp4a][ext=m4a]"
         let combinedFilters = "[vcodec^=avc1][acodec^=mp4a][ext=mp4]"
 
+        // Some direct MP4 URLs have no codec metadata. Unknown fields are
+        // permitted only in the final combined MP4 fallback (never known VP9/AV1).
+        let direct = "b[vcodec^=?avc1][acodec^=?mp4a][ext=mp4]"
         guard let height = quality.maximumHeight else {
-            return "bv*\(videoFilters)+ba\(audioFilters)/b\(combinedFilters)"
+            return "bv*\(videoFilters)+ba\(audioFilters)/b\(combinedFilters)/\(direct)"
         }
 
         return "bv*[height<=\(height)]\(videoFilters)+ba\(audioFilters)"
