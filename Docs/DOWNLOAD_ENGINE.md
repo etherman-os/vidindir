@@ -197,7 +197,7 @@ One `DownloadCoordinator` actor owns queue scheduling for the current device. Th
 - handles cancel and retry; failed/interrupted jobs reuse their identity and increment attempts, while retrying a cancelled job clones it;
 - creates/updates `LocalAsset` through one completion transaction;
 - verifies the output file before publishing completion;
-- skips collection items with a verified file on this device, queues every remaining item as an independent `--no-playlist` job, links the jobs as a durable batch family, and continues past per-item enqueue failures;
+- skips collection items with a verified file matching the destination, container and video quality preset, queues every remaining item as an independent `--no-playlist` job, links the jobs as a durable batch family, and continues past per-item enqueue failures;
 - treats cancellation of any active batch member as cancellation of every still-runnable member in that family.
 
 The single-process limit is intentional while `YTDLPBackend` exposes one cancellation handle. Parallel download limits, pause/resume data, explicit reordering, a synthetic aggregate job with aggregate progress, backend/engine pinning, and network-aware recovery are future milestones; Settings must not imply that they already exist.
@@ -256,6 +256,19 @@ Events carry only typed values: status, byte counts, totals/estimate, speed, ETA
 Untagged stdout/stderr is a bounded diagnostic stream. A small set of backend-owned classifiers may improve error categorization, but log regexes do not drive successful completion or locate the final file. The authoritative artifact comes from the structured after-move event and is verified on disk.
 
 ### Artifact validation
+
+Each invocation runs in a private temporary subfolder of the selected folder.
+This prevents a matching old filename from satisfying a new request. Only the
+reported final output from that subfolder can be published. The service checks
+the extension, file type and nonzero size, then moves the file without
+overwriting existing names. The coordinator verifies the resulting path before
+committing the asset. A normal exit, cancellation or failure cleans up the
+subfolder. An abrupt process termination can leave a hidden partial folder.
+
+History resolves the specific asset ID recorded for each job. A missing video
+must remain missing even if a different audio copy of the same link survives.
+Explicit downloads create a new job. Only collection downloads automatically
+skip matching files.
 
 Before recording an artifact:
 

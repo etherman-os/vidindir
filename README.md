@@ -1,10 +1,7 @@
 # Vidindir
 
-Vidindir is a native, open-source media library and downloader for macOS. Save
-video links before they disappear, organize them into collections, find them
-later, and download a local MP4 or MP3 whenever you need it.
-
-> **Save. Organize. Find. Download.**
+Vidindir saves media links in a local macOS library. Download a video as MP4 or
+extract its audio as MP3. You can keep the link even after removing the file.
 
 [![CI](https://github.com/etherman-os/vidindir/actions/workflows/ci.yml/badge.svg)](https://github.com/etherman-os/vidindir/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4f8f8b.svg)](LICENSE)
@@ -23,7 +20,7 @@ The current build includes:
 
 - A local-first Inbox, Library, Favorites, Collections, and instant search
 - Grid, list, and compact views with a native macOS inspector
-- Save-only and download-now flows from the same Quick Add window
+- Separate save and download buttons in Add Link
 - MP4 video and MP3 audio with Best, 1080p, and 720p choices
 - Link metadata previews, duplicate detection, and canonical URLs
 - Durable SQLite storage for media, collections, downloads, and local files
@@ -54,20 +51,24 @@ do not ask again.
 New versions are delivered automatically through the verified in-app
 updater; you never need to reinstall by hand.
 
-## Using the current preview
+## Using the development build
 
-Once a preview build is running:
+These controls are in the source build. The published v0.0.3 preview has an
+older Add Link sheet.
 
-1. Press <kbd>⌘L</kbd> or choose **Add Link**.
-2. Paste a supported public media link.
-3. Choose Inbox, Library, or one of your Collections.
-4. Select **Save only** or **Download now**.
-5. For a download, choose Video or Audio, quality, and a destination folder.
+1. Press <kbd>⌘L</kbd> and paste one or more links, or use <kbd>⇧⌘V</kbd> to open
+   the sheet with the clipboard contents.
+2. Choose where to keep the links. **Save Link Only** adds them to your library.
+3. To get a file, check the format, quality and folder, then choose **Download MP4**
+   or **Download MP3**. You can start while the preview loads.
+4. Follow the queue in **Active**. **History** shows the actual filename and
+   **Show in Finder**. If that copy disappears, choose **Download Again**.
+   **Needs Attention** lists failed, interrupted and cancelled jobs.
 
-Saved links are available immediately in the local library. Vidindir resolves a
-title, creator, duration, and thumbnail when the source provides them. Downloads
-show progress, speed, estimated time remaining, and optional technical details.
-Completed files can be revealed in Finder.
+An explicit download creates a fresh copy. A name collision produces a numbered
+filename such as Recording (2).mp4. A collection download skips a verified
+matching file in the selected folder. When video quality cannot be confirmed
+after clearing history, the item downloads again.
 
 The current preview uses Homebrew for its download engine. If the tools are not
 ready, select **Prepare Engine** in the app. This is a one-time preparation, not

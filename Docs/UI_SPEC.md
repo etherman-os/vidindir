@@ -138,36 +138,16 @@ If Quick Add is already open, invoking the command focuses and selects the URL f
 
 Present Quick Add as a focused sheet attached to the primary window. It must remain usable from the keyboard and must not resemble a multi-step installer.
 
-Initial state:
+The entry field accepts pasted links on multiple lines. Paste reads the clipboard
+on demand. The library destination is separate from the format, quality and
+folder controls. Save Link Only and Download MP4 or Download MP3 are separate
+actions. A missing engine or unavailable folder disables only the download.
 
-```text
-Add Media
-
-[ Paste a video link…                              ]
-
-                                      [Cancel] [Add]
-```
-
-The primary action is disabled until at least one syntactically valid `http` or `https` URL is present. A Paste button may appear when the clipboard contains a URL. Never overwrite user-entered text without an explicit paste action.
-
-Resolved state:
-
-```text
-Add Media
-
-[ https://example.com/video                       ]
-
-[Thumbnail]  Video title
-             Creator · 18:34 · Source
-
-Save to      [Inbox                              v]
-
-Action       ( ) Save only   (o) Download now
-Format       [Video                             v]
-Quality      [Best                              v]
-
-                                      [Cancel] [Add]
-```
+The compact library list is the default for new users. It places the title,
+creator and duration beside one file action. The inspector starts closed and
+keeps occasional edits in More Actions. Grid and table remain available.
+Downloads uses Active for the queue, History for finished jobs and Needs
+Attention for retries. Only Active shows the current transfer and its log.
 
 ### 5.3 Resolution states
 
@@ -189,7 +169,7 @@ Closing the sheet cancels metadata work but does not cancel an already-created d
 
 - The default destination is Inbox unless a drop target or user preference supplies a collection.
 - Save only creates or updates the library item without creating a local asset.
-- Download now saves the item first, then creates a persistent `DownloadJob` for this Mac.
+- Download saves or reuses the link first, then creates a persistent `DownloadJob` for this Mac.
 - Format defaults to the last successful choice, unless a preset or source capability requires a safe fallback.
 - Quality defaults to the remembered choice for that format. If unavailable, select the best lower compatible quality and state the adjustment before download begins.
 - The download folder is device-local and remembered through Settings. It is not synced as a raw file path.
@@ -210,7 +190,7 @@ Inbox, Library, Favorites, and Collections share the same media browser componen
 - Filter by source and local status in V1; richer tag and smart filters later.
 - Context menus for Download on This Mac, Reveal in Finder, Open Source, Copy URL, Favorite, collection membership, Remove Local File, and Delete from Library.
 - Dragging selected items onto a collection to add membership.
-- A user collection exposes “Download Collection”. The app loads the complete collection rather than only the visible/search-filtered page, confirms the item count, skips items whose local asset still resolves to a regular file, then creates one FIFO `--no-playlist` job per remaining media item using the current format, quality, and destination. The first queued job anchors the durable batch relationship; cancelling an active batch job also cancels its queued siblings.
+- A user collection exposes “Download Collection”. The app loads the complete collection rather than only the visible/search-filtered page, confirms the item count, skips verified files matching the chosen folder, format and video quality, then creates one FIFO `--no-playlist` job per remaining media item using the current format, quality, and destination. The first queued job anchors the durable batch relationship; cancelling an active batch job also cancels its queued siblings.
 
 Search updates promptly without moving keyboard focus unexpectedly. “No results” is distinct from an empty library.
 

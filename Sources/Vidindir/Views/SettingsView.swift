@@ -137,18 +137,11 @@ struct SettingsView: View {
 
     private var privacy: some View {
         Form {
-            Section("Vidindir is privacy-first") {
-                privacyRow("No analytics", "chart.bar.xaxis")
-                privacyRow("No tracking", "eye.slash")
-                privacyRow("No ads", "rectangle.slash")
-                privacyRow("No mandatory account", "person.crop.circle.badge.xmark")
-                privacyRow("Local-first and open source", "lock.open")
+            Section("On this Mac") {
+                Text("Your library, download history and preferences stay on this Mac. Vidindir has no ads, analytics or account sign-in.")
             }
-
-            Section {
-                Text("Media links are processed on this Mac and sent only to the source service needed to inspect or download them. Vidindir does not operate a URL-collection server.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            Section("Network access") {
+                Text("Loading a preview or downloading a file sends the link to the media source. Vidindir checks GitHub for app updates and uses Homebrew to maintain the download tools.")
             }
         }
         .formStyle(.grouped)
@@ -160,8 +153,6 @@ struct SettingsView: View {
             VStack(spacing: 4) {
                 Text("Vidindir")
                     .font(.title.weight(.bold))
-                Text("Save. Organize. Download.")
-                    .foregroundStyle(.secondary)
                 Text("Version \(appVersion)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -178,11 +169,6 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 35)
-    }
-
-    private func privacyRow(_ title: String, _ symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .foregroundStyle(.primary)
     }
 
     private var formatBinding: Binding<DownloadFormat> {

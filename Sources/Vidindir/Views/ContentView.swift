@@ -7,10 +7,10 @@ struct ContentView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: LibraryViewModel
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("library.displayMode") private var displayMode: LibraryDisplayMode = .grid
+    @AppStorage("library.displayMode") private var displayMode: LibraryDisplayMode = .compact
     @AppStorage("library.sortOrder") private var sortOrder: LibrarySortOrder = .addedNewest
     @AppStorage("integrations.clipboardSuggestions") private var clipboardSuggestions = AppPreferenceDefaults.clipboardSuggestions
-    @AppStorage("layout.inspectorPreferred") private var inspectorPreferred = true
+    @AppStorage("layout.inspectorPreferred") private var inspectorPreferred = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var windowWidth: CGFloat = 0
     @State private var inspectorPresented = false
@@ -111,6 +111,7 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
+                model.validateCurrentDownload()
                 library.reload()
                 inspectClipboardIfNeeded()
             } else {
@@ -118,15 +119,16 @@ struct ContentView: View {
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first, Self.isHTTPURL(url) else { return false }
-            presentQuickAdd(url: url)
+            guard !urls.isEmpty, urls.allSatisfy(Self.isHTTPURL) else { return false }
+            compactInspectorPresented = false
+            library.presentQuickAdd(initialText: urls.map(\.absoluteString).joined(separator: "\n"))
             return true
         }
         .dropDestination(for: String.self) { values, _ in
-            guard let value = values.first,
-                  let url = URL(string: value),
-                  Self.isHTTPURL(url) else { return false }
-            presentQuickAdd(url: url)
+            let text = values.joined(separator: "\n")
+            guard QuickAddInput.parse(text).isValid else { return false }
+            compactInspectorPresented = false
+            library.presentQuickAdd(initialText: text)
             return true
         }
     }
@@ -334,7 +336,7 @@ struct ContentView: View {
         Task {
             do {
                 try await model.startDownload(item: item.mediaItem)
-                library.destination = .activeDownloads
+                library.showDownloadQueue()
             } catch {
                 library.alert = AppAlert(title: "Could not start download", message: error.localizedDescription)
             }
@@ -345,8 +347,8 @@ struct ContentView: View {
         guard !items.isEmpty else { return }
         Task {
             do {
-                let result = try await model.startDownloads(items.map(\.mediaItem))
-                if !result.queuedJobIDs.isEmpty { library.destination = .activeDownloads }
+                let result = try await model.startDownloads(items.map(\.mediaItem), skipMatchingFiles: true)
+                if !result.queuedJobIDs.isEmpty { library.showDownloadQueue() }
                 library.alert = result.summary()
             } catch {
                 library.alert = AppAlert(title: "Could not queue downloads", message: error.localizedDescription)
@@ -474,9 +476,9 @@ struct ContentView: View {
         library.presentQuickAdd(initialText: url.absoluteString)
     }
 
-    private static func isHTTPURL(_ url: URL) -> Bool {
+    private nonisolated static func isHTTPURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
-        return (scheme == "http" || scheme == "https") && url.host != nil
+        return (scheme == "http" || scheme == "https") && url.host?.isEmpty == false
     }
 }
 
@@ -501,7 +503,7 @@ private struct AdaptiveToolbarSearch: ViewModifier {
             content.searchable(
                 text: $text,
                 placement: .toolbar,
-                prompt: "Search title, creator, URL, collection…"
+                prompt: "Search"
             )
         } else {
             content

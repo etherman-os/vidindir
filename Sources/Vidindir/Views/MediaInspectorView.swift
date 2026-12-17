@@ -10,10 +10,10 @@ struct MediaInspectorView: View {
 
     var body: some View {
         Group {
-            if let item = library.selectedItem {
-                inspector(item)
-            } else if let job = library.selectedJob {
+            if let job = library.selectedJob {
                 downloadInspector(job)
+            } else if let item = library.selectedItem {
+                inspector(item)
             } else {
                 ContentUnavailableView(
                     "No Selection",
@@ -67,95 +67,43 @@ struct MediaInspectorView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 9) {
-                    Text("Local Status")
-                        .font(.headline)
-                    LocalStatusLabel(item: item)
-                }
-
                 Divider()
-
-                Button {
-                    startDownload(item)
-                } label: {
-                    Label(
-                        item.localAssetStatus == .available
-                            ? "Download Again"
-                            : "Download on This Mac",
-                        systemImage: "arrow.down.circle"
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(VidindirTheme.accent)
-
-                if item.localAssetStatus == .available {
-                    Button {
-                        library.presentQuickLook(item)
-                    } label: {
-                        Label("Quick Look", systemImage: "eye")
-                    }
-
-                    Button {
-                        library.revealLocalFile(item)
-                    } label: {
-                        Label("Reveal in Finder", systemImage: "folder")
-                    }
-                }
-
-                Button {
-                    library.openSource(item)
-                } label: {
-                    Label("Open Source", systemImage: "safari")
-                }
-
-                Button {
-                    library.copySourceURL(item)
-                } label: {
-                    Label("Copy URL", systemImage: "doc.on.doc")
-                }
-
-                if library.destination == .inbox {
-                    Button {
-                        library.removeFromInbox(item)
-                    } label: {
-                        Label("Remove from Inbox", systemImage: "tray.and.arrow.up")
-                    }
-                    .help("Keeps the item in All Media and removes it only from the review list.")
-                }
-
-                Divider()
-
-                Button {
-                    renameText = item.mediaItem.title ?? ""
-                    showsRename = true
-                } label: {
-                    Label("Rename…", systemImage: "pencil")
-                }
-
-                Button {
-                    library.refreshMetadata(item)
-                } label: {
-                    if library.isResolvingMetadata(for: item) {
-                        Label("Fetching Details…", systemImage: "arrow.triangle.2.circlepath")
+                LocalStatusLabel(item: item).font(.callout)
+                HStack {
+                    if item.localAssetStatus == .available {
+                        Button("Show in Finder") { library.revealLocalFile(item) }
+                            .buttonStyle(.borderedProminent)
                     } else {
-                        Label("Fetch Details", systemImage: "arrow.clockwise")
+                        Button("Download") { startDownload(item) }
+                            .buttonStyle(.borderedProminent)
                     }
-                }
-                .disabled(library.isResolvingMetadata(for: item))
-
-                Button {
-                    library.setFavorite(item, value: !item.isFavorite)
-                } label: {
-                    Label(
-                        item.isFavorite ? "Remove from Favorites" : "Add to Favorites",
-                        systemImage: item.isFavorite ? "star.slash" : "star"
-                    )
-                }
-
-                Divider()
-
-                Button("Delete from Library", role: .destructive) {
-                    confirmsDelete = true
+                    Menu {
+                        if item.localAssetStatus == .available {
+                            Button("Quick Look") { library.presentQuickLook(item) }
+                            Button("Download Again") { startDownload(item) }
+                            Divider()
+                        }
+                        Button("Open Source") { library.openSource(item) }
+                        Button("Copy Link") { library.copySourceURL(item) }
+                        Button("Rename…") {
+                            renameText = item.mediaItem.title ?? ""
+                            showsRename = true
+                        }
+                        Button("Fetch Details") { library.refreshMetadata(item) }
+                            .disabled(library.isResolvingMetadata(for: item))
+                        Button(item.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
+                            library.setFavorite(item, value: !item.isFavorite)
+                        }
+                        Divider()
+                        if library.destination == .inbox {
+                            Button("Remove from Inbox") { library.removeFromInbox(item) }
+                        }
+                        Button("Delete from Library…", role: .destructive) { confirmsDelete = true }
+                    } label: {
+                        Label("More Actions", systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
+                    }
+                    .fixedSize()
                 }
             }
             .padding(18)
@@ -206,8 +154,16 @@ struct MediaInspectorView: View {
 
     private func downloadInspector(_ job: DownloadJob) -> some View {
         VStack(alignment: .leading, spacing: 15) {
-            Label(job.state.displayName, systemImage: symbol(for: job.state))
-                .font(.title3.weight(.semibold))
+            if job.state == .completed {
+                if let file = library.verifiedFile(for: job) {
+                    Text(file.lastPathComponent).font(.headline).textSelection(.enabled)
+                    Button("Show in Finder") { library.revealDownload(job) }
+                } else {
+                    Label("File missing", systemImage: "questionmark.circle").font(.headline)
+                }
+            } else {
+                Label(job.state.displayName, systemImage: symbol(for: job.state)).font(.headline)
+            }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                 fact("Format", job.mediaKind == .audio ? "Audio" : "Video")
                 fact("Quality", job.qualityPreset.rawValue.capitalized)
