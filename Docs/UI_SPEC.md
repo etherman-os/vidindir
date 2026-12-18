@@ -3,7 +3,6 @@
 Status: Foundation specification
 Platform: macOS 15 and later
 Primary framework: SwiftUI, with selective AppKit integration
-Product promise: **Save. Organize. Share. Download.**
 
 ## 1. Purpose
 
@@ -81,14 +80,14 @@ Only controls relevant to the selected destination are shown. Avoid a permanentl
 The canonical sidebar order is:
 
 ```text
-Inbox
-Library
+All Media
+Review Later
 Favorites
 
 Downloads
   Active
-  Completed
-  Failed
+  History
+  Needs Attention
 
 Collections
   Programming
@@ -104,12 +103,12 @@ Settings is opened through `Vidindir > Settings…` (`Command-,`), not as a requ
 
 ### 4.2 Destination semantics
 
-- **Inbox:** saved items not yet intentionally organized. An unread/new count may be shown when cross-device sync is enabled.
-- **Library:** every non-deleted `MediaItem` visible in the current workspace.
+- **Review Later** contains links saved for sorting. Mark as Reviewed and filing in a collection remove the link from Review Later. Both actions keep the link in All Media and leave local files untouched. The persistent scope is still named `inbox` for compatibility.
+- **All Media** includes every non-deleted `MediaItem` visible in the current workspace.
 - **Favorites:** a filtered view, not a separate copy of an item.
 - **Downloads / Active:** resolving, ready, queued, downloading, paused, interrupted, or post-processing jobs.
-- **Downloads / Completed:** completed jobs and their local assets on this Mac.
-- **Downloads / Failed:** failed jobs with retry and technical-detail actions.
+- **Downloads / History:** completed jobs and their local assets on this Mac.
+- **Downloads / Needs Attention:** failed, interrupted or cancelled jobs with retry and technical-detail actions.
 - **Collections:** durable, user-managed many-to-many groupings. Moving between collection views must not move or duplicate underlying media records.
 - **Workspaces:** scopes library data. Personal is always present. Shared workspace rows remain hidden until the feature is available, unless a development build deliberately exposes them.
 
@@ -117,7 +116,7 @@ Counts use monospaced digits and appear only when useful. Do not show decorative
 
 ### 4.3 Selection and workspace scope
 
-Changing workspace changes the scope of Inbox, Library, Favorites, Collections, and Search. Local download jobs remain device-specific but retain their workspace and media context. A destructive action must name its scope when ambiguity is possible.
+Changing workspace changes the scope of Review Later, All Media, Favorites, Collections, and Search. Local download jobs remain device-specific but retain their workspace and media context. A destructive action must name its scope when ambiguity is possible.
 
 ## 5. Quick Add
 
@@ -146,6 +145,7 @@ actions. A missing engine or unavailable folder disables only the download.
 The compact library list is the default for new users. It places the title,
 creator and duration beside one file action. The inspector starts closed and
 keeps occasional edits in More Actions. Grid and table remain available.
+The table uses the compact layout below 740 points of content width.
 Downloads uses Active for the queue, History for finished jobs and Needs
 Attention for retries. Only Active shows the current transfer and its log.
 
@@ -167,7 +167,7 @@ Closing the sheet cancels metadata work but does not cancel an already-created d
 
 ### 5.4 Destinations and actions
 
-- The default destination is Inbox unless a drop target or user preference supplies a collection.
+- The default destination is Review Later unless a drop target or user preference supplies a collection.
 - Save only creates or updates the library item without creating a local asset.
 - Download saves or reuses the link first, then creates a persistent `DownloadJob` for this Mac.
 - Format defaults to the last successful choice, unless a preset or source capability requires a safe fallback.
@@ -178,11 +178,11 @@ Closing the sheet cancels metadata work but does not cancel an already-created d
 
 When multiple URLs are pasted, show the detected count and create one reviewable batch. When a playlist is detected, show the playlist title and item count before adding. V1 may use a concise summary instead of resolving every thumbnail in the sheet. Users must be able to cancel before jobs are created.
 
-## 6. Library and Inbox
+## 6. All Media and Review Later
 
 ### 6.1 Shared behavior
 
-Inbox, Library, Favorites, and Collections share the same media browser component and differ by query and available actions. They support:
+Review Later, All Media, Favorites, and Collections share the same media browser component and differ by query and available actions. They support:
 
 - Single and multiple selection.
 - Type-to-select where native controls allow it.
@@ -231,7 +231,7 @@ Compact mode is a dense single-column browser for large libraries:
 
 Empty states are calm, specific, and actionable:
 
-- Empty Inbox: “Your inbox is clear.” Secondary text explains that saved links can land here.
+- Empty Review Later: “Nothing left to review” and “Your saved links are in All Media.”
 - Empty Library: “Build your video library.” Primary action: Add Link.
 - Empty Collection: “No videos in this collection.” Primary action: Add Link; secondary hint explains drag and drop.
 - No search results: “No results for ‘query’.” Offer Clear Filters, not Add Link as the only action.
@@ -342,7 +342,7 @@ When a supported-looking URL is detected, show a lightweight, dismissible sugges
 
 ```text
 Video link detected
-Save “SwiftUI Architecture” to Inbox?
+Save “SwiftUI Architecture” to Review Later?
 
 [Ignore] [Save]
 ```
@@ -357,7 +357,7 @@ Save “SwiftUI Architecture” to Inbox?
 Accepted drop forms are URL objects and plain text containing valid `http` or `https` URLs.
 
 - Drop on the window/main content: open Quick Add populated with the links.
-- Drop on Inbox: prepare Save to Inbox.
+- Drop on Review Later: prepare Save to Review Later.
 - Drop on a collection: preselect that collection.
 - Drop existing library items on a collection: add membership directly and provide undo.
 - Drop on the Dock icon: activate Vidindir and open Quick Add.
@@ -414,8 +414,8 @@ Commands must appear in the menu bar so users can discover them.
 | `Command-L` | Add Link | Global |
 | `Command-N` | New Media Item / Add Link | Global in V1 |
 | `Command-F` | Search | Current workspace |
-| `Command-1` | Inbox | Main window |
-| `Command-2` | Library | Main window |
+| `Command-1` | Review Later | Main window |
+| `Command-2` | All Media | Main window |
 | `Command-3` | Downloads | Main window |
 | `Command-,` | Settings | Global |
 | `Space` | Quick Look / Preview | Media selection |
@@ -460,7 +460,7 @@ Vidindir must be fully usable with keyboard navigation, VoiceOver, increased con
 +--------------------------------------------------------------------------------+
 | [Sidebar]  Library                         [Search] [Grid/List] [Inspector] [+] |
 +------------------+--------------------------------------+----------------------+
-| Inbox          3 | [Thumbnail] [Thumbnail] [Thumbnail] | Thumbnail            |
+| Review Later   3 | [Thumbnail] [Thumbnail] [Thumbnail] | Thumbnail            |
 | Library          | Title       Title       Title       | Video Title          |
 | Favorites        | Creator     Creator     Creator     | Creator              |
 |                  |                                      |                      |
@@ -516,7 +516,7 @@ The navigation and data model may anticipate later phases, but production UI mus
 
 | Phase | User-visible capabilities |
 | --- | --- |
-| **V1** | Native app shell; Quick Add; single, playlist, and batch URL intake; video/audio and simple quality selection; persistent queue; pause where supported, cancel, retry; Inbox, Library, Collections, Favorites, Search; local file tracking; duplicate detection; iCloud personal sync; clipboard suggestion; drag and drop; notifications; Show in Finder; app and engine updates. |
+| **V1** | Native app shell; Quick Add; single, playlist, and batch URL intake; video/audio and simple quality selection; persistent queue; pause where supported, cancel, retry; Review Later, Library, Collections, Favorites, Search; local file tracking; duplicate detection; iCloud personal sync; clipboard suggestion; drag and drop; notifications; Show in Finder; app and engine updates. |
 | **V1.5** | Tags; smart collections; subtitles and thumbnails; metadata controls; presets; Safari and Services integrations; menu bar capture; timestamp notes; advanced format selection. |
 | **V2** | Shared workspaces; invitations; shared collections; comments and timestamp comments; reactions; mentions; activity feed; team inbox; Google Drive personal sync; shared-workspace providers. |
 | **Later** | iPhone Share Extension; browser extension; send to device; self-hosted sync; plugin API; custom post-processing workflows; experimental native backend. |

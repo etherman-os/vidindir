@@ -4,34 +4,23 @@ struct ResponsibleUseView: View {
     let accept: () -> Void
 
     var body: some View {
-        VStack(spacing: 22) {
-            VidindirMark(size: 68)
-
-            VStack(spacing: 8) {
-                Text("Download responsibly")
-                    .font(.title2.weight(.semibold))
-                Text("Save only content you own, content under an open license, or content you have permission to download. Platform terms and copyright law still apply.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Before you download")
+                .font(.title2.weight(.semibold))
+            Text("Only download media you own or have permission to save. Check the source’s terms and the license for the recording.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Vidindir can’t unlock private or DRM-protected media.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("I Understand", action: accept)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
             }
-
-            Label("Vidindir does not bypass DRM.", systemImage: "lock.shield")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(VidindirTheme.accentDeep)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(VidindirTheme.accent.opacity(0.10), in: Capsule())
-
-            Button("I Understand", action: accept)
-                .buttonStyle(.borderedProminent)
-                .tint(VidindirTheme.accent)
-                .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
         }
-        .padding(32)
-        .frame(width: 440)
+        .padding(24)
+        .frame(width: 420)
         .interactiveDismissDisabled()
     }
 }

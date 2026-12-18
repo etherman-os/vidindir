@@ -26,7 +26,7 @@ enum LibraryDestination: Hashable, Identifiable {
 
     var title: String {
         switch self {
-        case .inbox: "Inbox"
+        case .inbox: "Review Later"
         case .library: "All Media"
         case .favorites: "Favorites"
         case .activeDownloads: "Active"
@@ -38,7 +38,7 @@ enum LibraryDestination: Hashable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .inbox: "tray"
+        case .inbox: "bookmark"
         case .library: "rectangle.stack"
         case .favorites: "star"
         case .activeDownloads: "arrow.down.circle"
@@ -414,6 +414,7 @@ final class LibraryViewModel: ObservableObject {
                         offset: self.downloadJobs.count
                     )
                     let jobs = try await downloadRepository.jobs(query)
+                    let count = try await downloadRepository.jobCount(query)
                     let summaries = try await libraryRepository.summaries(
                         mediaItemIDs: Set(jobs.map(\.mediaItemID)),
                         workspaceID: VidindirIdentity.personalWorkspace
@@ -426,7 +427,7 @@ final class LibraryViewModel: ObservableObject {
                     let existingIDs = Set(self.items.map(\.id))
                     self.verifiedFiles.merge(checked.files) { _, new in new }
                     self.items.append(contentsOf: checked.items.filter { !existingIDs.contains($0.id) })
-                    self.totalCount = try await downloadRepository.jobCount(query)
+                    self.totalCount = count
                 }
             } catch is CancellationError {
                 return
@@ -572,10 +573,9 @@ final class LibraryViewModel: ObservableObject {
                     }
                     if seenDownloadIDs.insert(existing.id).inserted {
                         if case .collection(let collectionID) = destination {
-                            try await libraryRepository.setCollectionMembership(MembershipCommand(
-                                workspaceID: existing.workspaceID, mediaItemID: existing.id,
-                                collectionID: collectionID, isMember: true
-                            ))
+                            try await libraryRepository.organizeFromInbox(
+                                mediaID: existing.id, workspaceID: existing.workspaceID, collectionIDs: [collectionID]
+                            )
                         }
                         downloadItems.append(existing)
                     }
@@ -734,10 +734,9 @@ final class LibraryViewModel: ObservableObject {
         value: Bool
     ) {
         guard let libraryRepository else { return }
-        let organizesInbox = destination == .inbox && value
         Task { [weak self] in
             do {
-                if organizesInbox {
+                if value {
                     try await libraryRepository.organizeFromInbox(
                         mediaID: item.id,
                         workspaceID: item.mediaItem.workspaceID,
@@ -773,7 +772,7 @@ final class LibraryViewModel: ObservableObject {
                 await self?.reloadNow()
             } catch {
                 self?.alert = AppAlert(
-                    title: "Could not clear this item from Inbox",
+                    title: "Could not mark this link as reviewed",
                     message: Self.userFacingMessage(for: error)
                 )
             }
@@ -787,12 +786,9 @@ final class LibraryViewModel: ObservableObject {
         guard let libraryRepository else {
             throw LibraryDomainError.recordNotFound
         }
-        try await libraryRepository.setCollectionMembership(MembershipCommand(
-            workspaceID: mediaItem.workspaceID,
-            mediaItemID: mediaItem.id,
-            collectionID: collectionID,
-            isMember: true
-        ))
+        try await libraryRepository.organizeFromInbox(
+            mediaID: mediaItem.id, workspaceID: mediaItem.workspaceID, collectionIDs: [collectionID]
+        )
         await reloadNow()
     }
 

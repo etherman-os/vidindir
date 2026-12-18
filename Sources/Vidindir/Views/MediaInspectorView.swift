@@ -96,7 +96,7 @@ struct MediaInspectorView: View {
                         }
                         Divider()
                         if library.destination == .inbox {
-                            Button("Remove from Inbox") { library.removeFromInbox(item) }
+                            Button("Mark as Reviewed") { library.removeFromInbox(item) }
                         }
                         Button("Delete from Library…", role: .destructive) { confirmsDelete = true }
                     } label: {

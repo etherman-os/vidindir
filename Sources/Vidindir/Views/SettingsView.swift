@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -25,28 +26,21 @@ struct SettingsView: View {
     private var general: some View {
         Form {
             Section("Updates") {
-                LabeledContent("Vidindir") {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Label("Automatic updates enabled", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(VidindirTheme.success)
-                        Text("Checked daily in the background")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                if appUpdater.isConfigured {
+                    LabeledContent("Vidindir", value: "Checks daily for updates")
+                    Button("Check for App Updates…") { appUpdater.checkForUpdates() }
+                } else {
+                    Text("This build doesn’t check for app updates.")
+                        .foregroundStyle(.secondary)
                 }
-                Button("Check for App Updates…") { appUpdater.checkForUpdates() }
             }
 
             Section("Library") {
-                LabeledContent("Storage") {
-                    Text("Local SQLite database")
-                        .foregroundStyle(.secondary)
-                }
-                Text("Links and organization remain available offline. Downloaded media files stay separate from library records.")
+                Text("All Media includes every saved link. Review Later is a list you can work through without deleting links or files.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Suggest copied media links", isOn: $clipboardSuggestions)
-                Text("Off by default. When enabled, Vidindir checks the clipboard only while the app is active. Clipboard contents are never uploaded to Vidindir.")
+                Text("When you return to Vidindir, offer to add the link on the clipboard.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -80,7 +74,7 @@ struct SettingsView: View {
             }
 
             Section {
-                Text("Vidindir remembers a separate folder and quality preference for each format on this Mac.")
+                Text("Video and audio can use different folders. Quality applies to video.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -111,12 +105,14 @@ struct SettingsView: View {
                     Button("Refresh Status", action: model.refreshEngineStatus)
                     Button("Update Engine Now…", action: model.updateEngineNow)
                         .disabled(
-                            model.phase.isBusy
+                            model.hasPendingDownloads || model.isEnqueuingDownload || model.phase.isBusy
                                 || model.isInstallingTools
                                 || model.isCheckingEngineUpdates
                         )
                     if !model.engineStatus.isReady {
                         Button(model.engineSetupActionLabel, action: model.prepareEngine)
+                            .disabled(model.hasPendingDownloads || model.isEnqueuingDownload || model.phase.isBusy
+                                      || model.isInstallingTools || model.isCheckingEngineUpdates)
                             .buttonStyle(.borderedProminent)
                             .tint(VidindirTheme.accent)
                     }
@@ -149,7 +145,9 @@ struct SettingsView: View {
 
     private var about: some View {
         VStack(spacing: 16) {
-            VidindirMark(size: 72)
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable().frame(width: 72, height: 72)
+                .accessibilityHidden(true)
             VStack(spacing: 4) {
                 Text("Vidindir")
                     .font(.title.weight(.bold))

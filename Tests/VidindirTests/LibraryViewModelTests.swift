@@ -197,6 +197,26 @@ struct LibraryViewModelTests {
             == "Metadata resolver")
     }
 
+    @Test @MainActor func filingFromAllMediaFinishesReviewWithoutRemovingTheLink() async throws {
+        let fixture = try LibraryModelFixture()
+        defer { fixture.remove() }
+        let model = fixture.makeModel()
+        await model.bootstrapNow()
+        let collection = try #require(await model.createCollection(named: "Recordings"))
+        let url = URL(string: "https://example.com/recording")!
+        let media = try await model.itemForDownload(url, destination: .inbox, metadata: model.resolveMetadata(for: url))
+        model.destination = .library
+        await model.reloadNow()
+        let item = try #require(model.items.first)
+        #expect(model.inboxCount == 1)
+        model.setCollectionMembership(item: item, collectionID: collection.id, value: true)
+        try await eventually { model.inboxCount == 0 }
+        #expect(model.items.map(\.id) == [media.id])
+        #expect(model.items.first?.collectionIDs.contains(collection.id) == true)
+        #expect(model.libraryCount == 1)
+        #expect(model.downloadJobs.isEmpty)
+    }
+
     @Test @MainActor func clearingInboxKeepsTheItemInAllMediaAndUpdatesCounts() async throws {
         let fixture = try LibraryModelFixture()
         defer { fixture.remove() }

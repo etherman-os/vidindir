@@ -5,14 +5,6 @@ struct ToolSetupView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(Color.orange.opacity(0.13))
-                Image(systemName: model.isInstallingTools ? "gearshape.2" : "wrench.and.screwdriver")
-                    .foregroundStyle(.orange)
-            }
-            .frame(width: 40, height: 40)
-
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.engineSetupTitle)
                     .font(.headline)
@@ -54,6 +46,6 @@ struct ToolSetupView: View {
 
             Spacer(minLength: 0)
         }
-        .vidindirCard()
+        .padding(.vertical, 12)
     }
 }

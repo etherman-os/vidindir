@@ -23,7 +23,6 @@ struct QuickAddView: View {
             HStack(spacing: 10) {
                 TextField("Paste one or more media links", text: $linkText, axis: .vertical)
                     .lineLimit(1...3)
-                    .onSubmit { submit(downloadNow: true) }
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
                     .focused($linkIsFocused)
@@ -51,11 +50,11 @@ struct QuickAddView: View {
 
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
                 GridRow {
-                    Text("Library").foregroundStyle(.secondary)
+                    Text("Save to").foregroundStyle(.secondary)
                     HStack {
                         Picker("Library", selection: $destination) {
-                            Text("Inbox").tag(SaveDestination.inbox)
-                            Text("All Media").tag(SaveDestination.libraryOnly)
+                            Text("Review Later").tag(SaveDestination.inbox)
+                            Text("All Media only").tag(SaveDestination.libraryOnly)
                             if !userCollections.isEmpty {
                                 Divider()
                                 ForEach(userCollections) { collection in
@@ -67,6 +66,15 @@ struct QuickAddView: View {
                         .frame(maxWidth: 300, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         Spacer()
+                    }
+                }
+                if destination == .inbox {
+                    GridRow {
+                        Color.clear.frame(width: 0, height: 0)
+                        Text("Also saved in All Media. Mark as Reviewed when you’re done.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Divider()
@@ -103,7 +111,12 @@ struct QuickAddView: View {
                 }
             }
             if let blocker = download.downloadBlocker, !isWorking {
-                Text(blocker).font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Text(blocker).font(.callout).foregroundStyle(.secondary)
+                    if download.shouldShowToolSetup {
+                        SettingsLink { Text("Settings…") }
+                    }
+                }
             }
             Divider()
             HStack {
@@ -128,7 +141,11 @@ struct QuickAddView: View {
         .padding(24)
         .frame(width: 540)
         .onAppear {
-            if let collection = library.currentCollection { destination = .collection(collection.id) }
+            if let collection = library.currentCollection {
+                destination = .collection(collection.id)
+            } else if library.destination == .library {
+                destination = .libraryOnly
+            }
             if linkText.isEmpty { linkText = initialLink }
             DispatchQueue.main.async { linkIsFocused = true }
         }

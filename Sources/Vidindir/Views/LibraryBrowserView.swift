@@ -18,6 +18,22 @@ struct LibraryBrowserView: View {
         VStack(spacing: 0) {
             if library.currentCollection != nil {
                 collectionActions
+            } else if library.destination == .inbox, !library.items.isEmpty {
+                HStack(spacing: 12) {
+                    Text("Reviewed links stay in All Media.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Mark as Reviewed") {
+                        if let item = library.selectedItem { library.removeFromInbox(item) }
+                    }
+                    .disabled(library.selectedItem == nil)
+                    .help("Remove the selected link from Review Later and keep it in All Media.")
+                    .accessibilityIdentifier("library.review")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                Divider()
             }
             Group {
                 if library.items.isEmpty, !library.isLoading {
@@ -27,7 +43,13 @@ struct LibraryBrowserView: View {
                     case .grid:
                         grid
                     case .list:
-                        table
+                        GeometryReader { area in
+                            if area.size.width < 740 {
+                                compactList
+                            } else {
+                                table
+                            }
+                        }
                     case .compact:
                         compactList
                     }
@@ -68,7 +90,7 @@ struct LibraryBrowserView: View {
                 pendingDelete = nil
             }
         } message: { _ in
-            Text("This removes the saved link from your library. A local media file is a separate item and is never silently deleted.")
+            Text("This removes the link from All Media and every collection. Downloaded files stay on your Mac.")
         }
         .alert(
             "Rename Media",
@@ -155,13 +177,13 @@ struct LibraryBrowserView: View {
                 }
                 .contextMenu { itemMenu(item) }
             }
-            .width(min: 260, ideal: 380)
+            .width(min: 210, ideal: 295)
 
             TableColumn("Creator") { item in
                 Text(item.mediaItem.creator ?? "—")
                     .foregroundStyle(item.mediaItem.creator == nil ? .secondary : .primary)
             }
-            .width(min: 110, ideal: 160)
+            .width(min: 90, ideal: 120)
 
             TableColumn("Duration") { item in
                 Text(Self.duration(item.mediaItem.durationSeconds) ?? "—")
@@ -179,7 +201,7 @@ struct LibraryBrowserView: View {
                 Text(item.mediaItem.version.createdAt, format: .dateTime.month(.abbreviated).day().year())
                     .foregroundStyle(.secondary)
             }
-            .width(min: 95, ideal: 115)
+            .width(min: 106, ideal: 110)
         }
     }
 
@@ -251,7 +273,7 @@ struct LibraryBrowserView: View {
     @ViewBuilder
     private func itemMenu(_ item: LibraryItemSummary) -> some View {
         if library.destination == .inbox {
-            Button("Remove from Inbox") { library.removeFromInbox(item) }
+            Button("Mark as Reviewed") { library.removeFromInbox(item) }
             Divider()
         }
         Button("Download on This Mac") { startDownload(item) }
@@ -296,7 +318,7 @@ struct LibraryBrowserView: View {
             return "No results for “\(library.searchText)”"
         }
         return switch library.destination {
-        case .inbox: "No links in Inbox"
+        case .inbox: "Nothing left to review"
         case .library: "No saved links"
         case .favorites: "No favorites yet"
         case .collection: "No media in this collection"
@@ -309,7 +331,7 @@ struct LibraryBrowserView: View {
             return "Try a different title, creator, URL, or collection name."
         }
         return switch library.destination {
-        case .inbox: "Press ⌘L to save a link or download a file."
+        case .inbox: "Your saved links are in All Media."
         case .library: "Press ⌘L to add a link."
         case .favorites: "Choose Add to Favorites from a link’s menu."
         case .collection: "Add a link here or use an item's Collections menu."

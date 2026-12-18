@@ -62,25 +62,7 @@ func renderIcon(pixels: Int) throws -> Data {
     NSColor.clear.setFill()
     NSRect(x: 0, y: 0, width: size, height: size).fill()
 
-    // The approved source render includes a neutral presentation canvas around
-    // the macOS tile. Keep the artwork untouched in Support, but clip that
-    // outer canvas during iconset generation so Finder and the Dock receive a
-    // proper transparent app-icon silhouette rather than an opaque square.
-    let sourceReferenceSize: CGFloat = 1254
-    let maskRect = NSRect(
-        x: size * 130 / sourceReferenceSize,
-        y: size * 116 / sourceReferenceSize,
-        width: size * 994 / sourceReferenceSize,
-        height: size * 1030 / sourceReferenceSize
-    )
-    let maskRadius = size * 220 / sourceReferenceSize
-
-    NSGraphicsContext.saveGraphicsState()
-    NSBezierPath(
-        roundedRect: maskRect,
-        xRadius: maskRadius,
-        yRadius: maskRadius
-    ).addClip()
+    // The source already includes the transparent margin and rounded silhouette.
     sourceImage.draw(
         in: NSRect(x: 0, y: 0, width: size, height: size),
         from: .zero,
@@ -89,8 +71,6 @@ func renderIcon(pixels: Int) throws -> Data {
         respectFlipped: true,
         hints: [.interpolation: NSImageInterpolation.high]
     )
-    NSGraphicsContext.restoreGraphicsState()
-
     NSGraphicsContext.restoreGraphicsState()
 
     guard let png = bitmap.representation(using: .png, properties: [:]) else {

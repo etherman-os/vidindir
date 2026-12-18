@@ -10,8 +10,8 @@ struct LibrarySidebarView: View {
     var body: some View {
         List(selection: $library.destination) {
             Section("Library") {
-                sidebarRow(.inbox)
                 sidebarRow(.library)
+                sidebarRow(.inbox)
                 sidebarRow(.favorites)
             }
 
@@ -131,8 +131,8 @@ struct LibrarySidebarView: View {
 
     private func helpText(for destination: LibraryDestination) -> String {
         switch destination {
-        case .inbox: "New links waiting to be organized. They are already saved in All Media."
-        case .library: "Every saved link, including items still in Inbox."
+        case .inbox: "Links to sort later. Marking them reviewed keeps them in All Media."
+        case .library: "Every saved link, including Review Later and collections."
         case .favorites: "Saved media you marked as a favorite."
         default: destination.title
         }
@@ -141,7 +141,7 @@ struct LibrarySidebarView: View {
     private func saveDropped(url: URL, to collectionID: CollectionID) {
         guard let scheme = url.scheme?.lowercased(),
               (scheme == "http" || scheme == "https"),
-              url.host != nil else { return }
+              url.host?.isEmpty == false else { return }
         Task {
             do {
                 let result = try await library.addLink(

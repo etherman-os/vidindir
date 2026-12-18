@@ -104,6 +104,8 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
         )
     }
 
+    var isConfigured: Bool { updaterController != nil }
+
     func checkForUpdates() {
         guard let updaterController else {
             let alert = NSAlert()
