@@ -139,6 +139,7 @@ final class LibraryViewModel: ObservableObject {
     private let legacyHistoryData: Data?
     private let metadataResolver: (any MediaMetadataResolving)?
     private var didBootstrap = false
+    private var bootstrapTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var metadataRefreshTask: Task<Void, Never>?
     private var batchMetadataRefreshTask: Task<Void, Never>?
@@ -170,6 +171,7 @@ final class LibraryViewModel: ObservableObject {
     }
 
     deinit {
+        bootstrapTask?.cancel()
         loadTask?.cancel()
         metadataRefreshTask?.cancel()
         batchMetadataRefreshTask?.cancel()
@@ -211,8 +213,11 @@ final class LibraryViewModel: ObservableObject {
     func bootstrap() {
         guard !didBootstrap else { return }
         didBootstrap = true
-        loadTask = Task { [weak self] in
+        // Activation and search refreshes may replace each other. Neither may
+        // interrupt the one-time history import or initial collection load.
+        bootstrapTask = Task { [weak self] in
             await self?.bootstrapNow()
+            self?.bootstrapTask = nil
         }
     }
 
@@ -267,6 +272,7 @@ final class LibraryViewModel: ObservableObject {
         // SQLite. Both callers need the replacement page before using selection.
         loadTask?.cancel()
         loadTask = Task { [weak self] in
+            await self?.bootstrapTask?.value
             guard !Task.isCancelled else { return }
             await self?.performReload()
         }
@@ -1084,6 +1090,7 @@ final class LibraryViewModel: ObservableObject {
         guard didBootstrap else { return }
         loadTask?.cancel()
         loadTask = Task { [weak self] in
+            await self?.bootstrapTask?.value
             if !immediately {
                 try? await Task.sleep(for: .milliseconds(180))
             }

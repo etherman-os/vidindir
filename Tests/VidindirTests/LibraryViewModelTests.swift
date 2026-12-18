@@ -35,6 +35,23 @@ struct LibraryViewModelTests {
         #expect(model.items.first?.mediaItem.metadataStatus == .resolved)
     }
 
+    @Test @MainActor func activationRefreshDoesNotCancelLibraryStartup() async throws {
+        let fixture = try LibraryModelFixture()
+        defer { fixture.remove() }
+        let model = LibraryViewModel(
+            libraryRepository: fixture.libraryRepository,
+            downloadRepository: fixture.downloadRepository,
+            legacyImporter: LegacyHistoryImporter(database: fixture.database),
+            legacyHistoryData: nil
+        )
+        model.bootstrap()
+        model.reload()
+        try await eventually { model.alert != nil || (model.importResult != nil && !model.isLoading) }
+        #expect(model.alert == nil)
+        #expect(model.importResult != nil)
+        #expect(model.collections.contains { $0.kind == .systemInbox })
+    }
+
     @Test @MainActor func destinationsSearchAndCollectionsUseTheSameStoredItem() async throws {
         let fixture = try LibraryModelFixture()
         defer { fixture.remove() }
