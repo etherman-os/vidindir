@@ -4,10 +4,11 @@ Save a media link now and decide later whether to keep the video or just the aud
 Vidindir is a native SwiftUI app for macOS 15 and later. Your links, collections
 and download history live on your Mac.
 
-**[Download the v0.0.3 preview for Apple silicon and Intel](https://github.com/etherman-os/vidindir/releases/download/v0.0.3/Vidindir-0.0.3-macOS-universal2-developer-preview.dmg)** · [Release notes](https://github.com/etherman-os/vidindir/releases) · [Build from source](#build-from-source)
+**[Download the v0.0.4 preview for Apple silicon and Intel](https://github.com/etherman-os/vidindir/releases/download/v0.0.4/Vidindir-0.0.4-macOS-universal2-developer-preview.dmg)** · [Release notes](https://github.com/etherman-os/vidindir/releases/tag/v0.0.4) · [Build from source](#build-from-source)
 
-The published preview has the older interface. The example below shows the
-development build, including the new Add Link sheet and file checks.
+Already using Vidindir? Choose **Vidindir → Check for Updates…**. In this
+preview, each download checks for a new file before showing success. If a
+file goes missing later, open **History** and choose **Download Again**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Images/add-link-dark.png">
@@ -46,7 +47,7 @@ the chosen folder, including the requested video quality.
 | --- | --- |
 | A link is saved but there is no file | Select the link and choose **Download**. Saving a link alone creates no file. |
 | A file in History is missing | Check whether you moved it. Choose **Download Again** to make a new copy. |
-| A download stopped | Open **Needs Attention**, check the details and retry after fixing the cause. |
+| A download stopped | Open **Needs Attention**, check the details and choose **Try Again** after fixing the cause. |
 | The download button is unavailable | Choose a writable folder and check **Settings → Engine**. Use **Prepare Engine** for missing tools or **Repair Engine** for unhealthy ones. |
 | A site stopped working | Choose **Update Engine Now** in Settings. Support varies by site and by the installed version of yt-dlp. |
 
