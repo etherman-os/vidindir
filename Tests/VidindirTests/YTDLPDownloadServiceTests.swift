@@ -13,7 +13,7 @@ struct YTDLPDownloadServiceTests {
         )
         defer { try? FileManager.default.removeItem(at: destination) }
         let artifact = destination.appendingPathComponent("video.mp4")
-        try Data("media".utf8).write(to: artifact)
+
 
         let event = #"__VIDINDIR_YTDLP__{"event":"artifact","path":"video.mp4"}"#
         let runner = StubDownloadRunner(result: SubprocessResult(
@@ -21,7 +21,7 @@ struct YTDLPDownloadServiceTests {
             terminationReason: .exit,
             standardOutput: [event],
             standardError: []
-        ))
+        ), output: ("video.mp4", Data("media".utf8)))
         let service = YTDLPDownloadService(processRunner: runner)
 
         let record = try await service.download(
@@ -31,6 +31,30 @@ struct YTDLPDownloadServiceTests {
 
         #expect(record.status == .completed)
         #expect(record.outputFileURL == artifact.resolvingSymlinksInPath())
+        try Data("keep".utf8).write(to: artifact)
+        let next = try await service.download(request(destination: destination), tools: tools)
+        #expect(next.outputFileURL?.lastPathComponent == "video (2).mp4")
+        #expect(try Data(contentsOf: artifact) == Data("keep".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).count == 2)
+    }
+
+    @Test func doesNotCountAnOldFileAsANewDownload() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = directory.appendingPathComponent("video.mp4")
+        try Data("original".utf8).write(to: old)
+        let runner = StubDownloadRunner(result: SubprocessResult(
+            exitCode: 0, terminationReason: .exit,
+            standardOutput: [#"__VIDINDIR_YTDLP__{"event":"artifact","path":"video.mp4"}"#],
+            standardError: []
+        ))
+        await #expect(throws: YTDLPDownloadServiceError.finalArtifactNotFound(old.resolvingSymlinksInPath())) {
+            try await YTDLPDownloadService(processRunner: runner).download(
+                request(destination: directory), tools: tools
+            )
+        }
+        #expect(try Data(contentsOf: old) == Data("original".utf8))
     }
 
     @Test func rejectsAnEmptyFileEvenWhenTheProcessReportsSuccess() async throws {
@@ -38,12 +62,12 @@ struct YTDLPDownloadServiceTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("empty.mp4")
-        try Data().write(to: file)
+
         let runner = StubDownloadRunner(result: SubprocessResult(
             exitCode: 0, terminationReason: .exit,
             standardOutput: [#"__VIDINDIR_YTDLP__{"event":"artifact","path":"empty.mp4"}"#],
             standardError: []
-        ))
+        ), output: ("empty.mp4", Data()))
         let service = YTDLPDownloadService(processRunner: runner)
         await #expect(throws: YTDLPDownloadServiceError.finalArtifactNotFound(file.resolvingSymlinksInPath())) {
             try await service.download(request(destination: directory), tools: tools)
@@ -144,6 +168,7 @@ struct YTDLPDownloadServiceTests {
 
 private struct StubDownloadRunner: ProcessRunning {
     let result: SubprocessResult
+    var output: (String, Data)? = nil
     var streamedLines: [(SubprocessStream, String)] = []
 
     func run(
@@ -151,6 +176,9 @@ private struct StubDownloadRunner: ProcessRunning {
         timeout: Duration?,
         onLine: @escaping @Sendable (SubprocessStream, String) -> Void
     ) async throws -> SubprocessResult {
+        if let (name, data) = output, let folder = invocation.currentDirectoryURL {
+            try data.write(to: folder.appendingPathComponent(name))
+        }
         for (stream, line) in streamedLines {
             onLine(stream, line)
         }

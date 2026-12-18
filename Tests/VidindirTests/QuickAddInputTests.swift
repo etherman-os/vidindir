@@ -31,6 +31,11 @@ struct QuickAddInputTests {
         #expect(!input.isValid)
     }
 
+    @Test func rejectsLinksWithAnEmptyHost() {
+        #expect(!QuickAddInput.parse("https:///video").isValid)
+        #expect(!QuickAddInput.parse("http://").isValid)
+    }
+
     @Test func acceptsOnlyHTTPAndHTTPSLinks() {
         let input = QuickAddInput.parse("ftp://example.com/file https://example.com/video")
 

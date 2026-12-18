@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DownloadStatusView: View {
     @ObservedObject var model: AppModel
+    let addLink: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -39,29 +40,27 @@ struct DownloadStatusView: View {
                     Button("Try Again", action: model.retryFailedDownload)
                         .buttonStyle(.borderedProminent)
                         .tint(VidindirTheme.accent)
-                    Button("New Download", action: model.resetForNewDownload)
+                    Button("Add Link…", action: addLink)
                         .buttonStyle(.bordered)
                 }
             }
 
             if model.phase == .cancelled {
-                Button("New Download", action: model.resetForNewDownload)
+                Button("Add Link…", action: addLink)
                     .buttonStyle(.bordered)
             }
         }
-        .vidindirCard()
+        .padding(.vertical, 12)
+        .onAppear { model.validateCurrentDownload() }
     }
 
     @ViewBuilder
     private var statusIcon: some View {
-        ZStack {
-            Circle()
-                .fill(statusColor.opacity(0.13))
-            Image(systemName: statusSymbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(statusColor)
-        }
-        .frame(width: 40, height: 40)
+        Image(systemName: statusSymbol)
+            .font(.title2)
+            .foregroundStyle(statusColor)
+            .frame(width: 26)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -75,7 +74,7 @@ struct DownloadStatusView: View {
                 Button("Show in Finder", action: model.revealCurrentDownload)
                     .buttonStyle(.borderedProminent)
                     .tint(VidindirTheme.accent)
-                Button("New", action: model.resetForNewDownload)
+                Button("Add Link…", action: addLink)
                     .buttonStyle(.bordered)
             }
         }
@@ -144,7 +143,7 @@ struct DownloadStatusView: View {
         case .cancelled:
             return "xmark"
         case .postProcessing:
-            return "wand.and.stars"
+            return "film"
         default:
             return "arrow.down"
         }

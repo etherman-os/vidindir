@@ -32,7 +32,6 @@ actor DownloadCoordinator {
     private let libraryRepository: any LibraryRepository
     private let downloadRepository: any DownloadJobRepository
     private let backend: any DownloadBackend
-    private let metadataResolver: (any MediaMetadataResolving)?
     private let verifyAsset: @Sendable (URL) throws -> VerifiedLocalAsset
     private let now: @Sendable () -> Date
 
@@ -49,14 +48,12 @@ actor DownloadCoordinator {
         libraryRepository: any LibraryRepository,
         downloadRepository: any DownloadJobRepository,
         backend: any DownloadBackend,
-        metadataResolver: (any MediaMetadataResolving)? = nil,
         verifyAsset: @escaping @Sendable (URL) throws -> VerifiedLocalAsset = LocalAssetVerifier.verify,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.libraryRepository = libraryRepository
         self.downloadRepository = downloadRepository
         self.backend = backend
-        self.metadataResolver = metadataResolver
         self.verifyAsset = verifyAsset
         self.now = now
     }
@@ -105,7 +102,7 @@ actor DownloadCoordinator {
         parentJobID: DownloadJobID? = nil
     ) async throws -> DownloadJobID {
         try request.validateForDownload()
-        var mediaItem = try await resolveMediaItem(
+        let mediaItem = try await resolveMediaItem(
             for: request,
             selectedID: mediaItemID
         )
@@ -126,25 +123,7 @@ actor DownloadCoordinator {
 
         do {
             job = try await transition(job, to: .resolving)
-            if mediaItem.metadataStatus != .resolved,
-               let metadataResolver,
-               let metadata = try? await metadataResolver.resolve(request.sourceURL),
-               let updated = try? await libraryRepository.updateMedia(UpdateMediaCommand(
-                   id: mediaItem.id,
-                   workspaceID: mediaItem.workspaceID,
-                   expectedRevision: mediaItem.version.revision,
-                   metadata: MediaMetadataUpdate(
-                       title: metadata.title,
-                       creator: metadata.creator,
-                       description: mediaItem.description,
-                       durationSeconds: metadata.durationSeconds,
-                       thumbnailURL: metadata.thumbnailURL,
-                       status: metadata.title == nil ? .failed : .resolved,
-                       errorCode: metadata.title == nil ? "missing_title" : nil
-                   )
-               )) {
-                mediaItem = updated
-            }
+            // Preview metadata is optional. The library resolves it independently.
             job = try await transition(job, to: .ready)
             job = try await transition(job, to: .queued)
         } catch {
@@ -158,12 +137,13 @@ actor DownloadCoordinator {
         return job.id
     }
 
-    func enqueueBatch(_ entries: [DownloadBatchEntry]) async -> DownloadBatchEnqueueResult {
+    func enqueueBatch(_ entries: [DownloadBatchEntry], skipMatchingFiles: Bool = true) async -> DownloadBatchEnqueueResult {
         var queuedJobIDs: [DownloadJobID] = []
         var skippedMediaItemIDs: [MediaItemID] = []
         var failures: [DownloadBatchEnqueueFailure] = []
         var seenMediaItemIDs = Set<MediaItemID>()
         var rootJobID: DownloadJobID?
+        let qualities = skipMatchingFiles ? await completedQualities() : [:]
 
         for entry in entries where seenMediaItemIDs.insert(entry.mediaItemID).inserted {
             do {
@@ -175,7 +155,7 @@ actor DownloadCoordinator {
                         break
                     }
                 }
-                if try await hasVerifiedLocalAsset(mediaItemID: entry.mediaItemID) {
+                if skipMatchingFiles, try await hasMatchingFile(for: entry, qualities: qualities) {
                     skippedMediaItemIDs.append(entry.mediaItemID)
                     continue
                 }
@@ -212,7 +192,7 @@ actor DownloadCoordinator {
         switch existing.state {
         case .failed, .interrupted, .paused, .ready:
             queued = try await transition(existing, to: .queued)
-        case .cancelled:
+        case .cancelled, .completed:
             var clone = try await downloadRepository.createJob(CreateDownloadJobCommand(
                 mediaItemID: existing.mediaItemID,
                 parentJobID: existing.parentJobID,
@@ -476,17 +456,41 @@ actor DownloadCoordinator {
         }
     }
 
-    private func hasVerifiedLocalAsset(mediaItemID: MediaItemID) async throws -> Bool {
-        let assets = try await downloadRepository.localAssets(mediaItemID: mediaItemID)
-        var foundExistingFile = false
+    // A cleared history no longer proves which video preset was requested.
+    // In that case prefer downloading over silently skipping a requested file.
+    private func completedQualities() async -> [LocalAssetID: QualityPreset] {
+        var result: [LocalAssetID: QualityPreset] = [:]
+        var offset = 0
+        while !Task.isCancelled {
+            let query = DownloadJobQuery(states: [.completed], limit: 500, offset: offset)
+            guard let jobs = try? await downloadRepository.jobs(query) else { break }
+            for job in jobs {
+                if let id = job.localAssetID { result[id] = job.qualityPreset }
+            }
+            guard jobs.count == query.limit else { break }
+            offset += jobs.count
+        }
+        return result
+    }
+
+    private func hasMatchingFile(
+        for entry: DownloadBatchEntry, qualities: [LocalAssetID: QualityPreset]
+    ) async throws -> Bool {
+        let assets = try await downloadRepository.localAssets(mediaItemID: entry.mediaItemID)
+        let request = entry.request
+        let directory = request.destinationDirectory.resolvingSymlinksInPath().standardizedFileURL
         for asset in assets where asset.status == .available {
-            if LocalAssetVerifier.existingFileURL(for: asset) != nil {
-                foundExistingFile = true
-            } else {
+            guard let file = LocalAssetVerifier.existingFileURL(for: asset) else {
                 _ = try await downloadRepository.markLocalAssetMissing(id: asset.id)
+                continue
+            }
+            if file.pathExtension.lowercased() == request.format.fileExtension,
+               file.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path == directory.path,
+               request.format == .mp3 || qualities[asset.id]?.rawValue == request.quality.rawValue {
+                return true
             }
         }
-        return foundExistingFile
+        return false
     }
 
     private func cancellableJobs(rootJobID: DownloadJobID) async throws -> [DownloadJob] {

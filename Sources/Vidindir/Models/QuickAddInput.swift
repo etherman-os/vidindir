@@ -25,7 +25,7 @@ struct QuickAddInput: Equatable {
             guard let url = URL(string: value),
                   let scheme = url.scheme?.lowercased(),
                   (scheme == "http" || scheme == "https"),
-                  url.host != nil else {
+                  url.host?.isEmpty == false else {
                 invalidTokenCount += 1
                 continue
             }

@@ -52,14 +52,18 @@ enum LocalAssetVerifier {
             candidates.append(URL(fileURLWithPath: asset.lastKnownPath))
         }
 
-        return candidates.first { candidate in
-            let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard values?.isRegularFile == true, (values?.fileSize ?? 0) > 0 else { return false }
-            var relationship = FileManager.URLRelationship.other
-            try? FileManager.default.getRelationship(&relationship, of: .trashDirectory,
-                                                     in: .userDomainMask, toItemAt: candidate)
-            return relationship != .contains
-        }?.standardizedFileURL
+        return candidates.first { isPresent($0, expectedSize: asset.fileSizeBytes) }?.standardizedFileURL
+    }
+
+    static func isPresent(_ url: URL, expectedSize: Int64? = nil) -> Bool {
+        guard url.isFileURL,
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true, let size = values.fileSize, size > 0 else { return false }
+        if let expectedSize, expectedSize > 0, expectedSize != Int64(size) { return false }
+        var relationship = FileManager.URLRelationship.other
+        try? FileManager.default.getRelationship(&relationship, of: .trashDirectory,
+                                                 in: .userDomainMask, toItemAt: url)
+        return relationship != .contains
     }
 }
 

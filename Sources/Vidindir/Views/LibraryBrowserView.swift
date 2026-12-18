@@ -18,6 +18,22 @@ struct LibraryBrowserView: View {
         VStack(spacing: 0) {
             if library.currentCollection != nil {
                 collectionActions
+            } else if library.destination == .inbox, !library.items.isEmpty {
+                HStack(spacing: 12) {
+                    Text("Reviewed links stay in All Media.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Mark as Reviewed") {
+                        if let item = library.selectedItem { library.removeFromInbox(item) }
+                    }
+                    .disabled(library.selectedItem == nil)
+                    .help("Remove the selected link from Review Later and keep it in All Media.")
+                    .accessibilityIdentifier("library.review")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                Divider()
             }
             Group {
                 if library.items.isEmpty, !library.isLoading {
@@ -27,7 +43,13 @@ struct LibraryBrowserView: View {
                     case .grid:
                         grid
                     case .list:
-                        table
+                        GeometryReader { area in
+                            if area.size.width < 740 {
+                                compactList
+                            } else {
+                                table
+                            }
+                        }
                     case .compact:
                         compactList
                     }
@@ -68,7 +90,7 @@ struct LibraryBrowserView: View {
                 pendingDelete = nil
             }
         } message: { _ in
-            Text("This removes the saved link from your library. A local media file is a separate item and is never silently deleted.")
+            Text("This removes the link from All Media and every collection. Downloaded files stay on your Mac.")
         }
         .alert(
             "Rename Media",
@@ -102,7 +124,7 @@ struct LibraryBrowserView: View {
                 startCollectionDownload(items)
             }
         } message: {
-            Text("Items with a verified local file will be skipped. The rest will use the current format, quality, and destination folder.")
+            Text("Files already in the chosen folder with the same format and quality will be skipped.")
         }
     }
 
@@ -155,13 +177,13 @@ struct LibraryBrowserView: View {
                 }
                 .contextMenu { itemMenu(item) }
             }
-            .width(min: 260, ideal: 380)
+            .width(min: 210, ideal: 295)
 
             TableColumn("Creator") { item in
                 Text(item.mediaItem.creator ?? "—")
                     .foregroundStyle(item.mediaItem.creator == nil ? .secondary : .primary)
             }
-            .width(min: 110, ideal: 160)
+            .width(min: 90, ideal: 120)
 
             TableColumn("Duration") { item in
                 Text(Self.duration(item.mediaItem.durationSeconds) ?? "—")
@@ -179,34 +201,52 @@ struct LibraryBrowserView: View {
                 Text(item.mediaItem.version.createdAt, format: .dateTime.month(.abbreviated).day().year())
                     .foregroundStyle(.secondary)
             }
-            .width(min: 95, ideal: 115)
+            .width(min: 106, ideal: 110)
         }
     }
 
     private var compactList: some View {
         List(library.items, selection: $library.selectedMediaItemID) { item in
-            HStack(spacing: 10) {
+            HStack(spacing: 14) {
                 MediaThumbnail(item: item, compact: true)
-                    .frame(width: 56, height: 32)
-                VStack(alignment: .leading, spacing: 2) {
+                    .frame(width: 88, height: 50)
+                VStack(alignment: .leading, spacing: 5) {
                     Text(item.mediaItem.displayTitle)
-                        .lineLimit(1)
-                    HStack(spacing: 5) {
-                        Text(item.mediaItem.creator ?? item.mediaItem.sourceType.displayName)
+                        .font(.body.weight(.medium))
+                        .lineLimit(2)
+                        .help(item.mediaItem.displayTitle)
+                    HStack(spacing: 6) {
+                        if item.isFavorite { Image(systemName: "star.fill").accessibilityLabel("Favorite") }
+                        Text(item.mediaItem.creator ?? item.mediaItem.sourceURL.host ?? "Media")
+                            .lineLimit(1)
                         if let duration = Self.duration(item.mediaItem.durationSeconds) {
                             Text("·")
                             Text(duration).monospacedDigit()
                         }
+                        if item.localAssetStatus == .missing {
+                            Text("·")
+                            Text("File missing").fixedSize()
+                        }
                     }
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                 }
-                Spacer()
-                if item.isFavorite {
-                    Image(systemName: "star.fill").foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if item.hasActiveDownload {
+                    Text(item.latestDownloadState?.displayName ?? "Queued")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else if item.localAssetStatus == .available {
+                    Button("Show in Finder") { library.revealLocalFile(item) }
+                        .buttonStyle(.borderless)
+                } else {
+                    Button("Download") { startDownload(item) }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("library.download")
                 }
-                LocalStatusLabel(item: item, iconOnly: true)
             }
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
             .tag(item.id)
             .contextMenu { itemMenu(item) }
             .draggable(item.mediaItem.sourceURL.absoluteString)
@@ -233,7 +273,7 @@ struct LibraryBrowserView: View {
     @ViewBuilder
     private func itemMenu(_ item: LibraryItemSummary) -> some View {
         if library.destination == .inbox {
-            Button("Remove from Inbox") { library.removeFromInbox(item) }
+            Button("Mark as Reviewed") { library.removeFromInbox(item) }
             Divider()
         }
         Button("Download on This Mac") { startDownload(item) }
@@ -278,8 +318,8 @@ struct LibraryBrowserView: View {
             return "No results for “\(library.searchText)”"
         }
         return switch library.destination {
-        case .inbox: "Your inbox is clear"
-        case .library: "Build your video library"
+        case .inbox: "Nothing left to review"
+        case .library: "No saved links"
         case .favorites: "No favorites yet"
         case .collection: "No media in this collection"
         default: "Nothing here yet"
@@ -291,9 +331,9 @@ struct LibraryBrowserView: View {
             return "Try a different title, creator, URL, or collection name."
         }
         return switch library.destination {
-        case .inbox: "New links wait here until you organize them or remove them from Inbox. They remain saved in All Media."
-        case .library: "Every saved link appears here, including items that are still in Inbox."
-        case .favorites: "Favorite useful media to find it quickly later."
+        case .inbox: "Your saved links are in All Media."
+        case .library: "Press ⌘L to add a link."
+        case .favorites: "Choose Add to Favorites from a link’s menu."
         case .collection: "Add a link here or use an item's Collections menu."
         default: "Saved media will appear here."
         }
@@ -417,7 +457,8 @@ private struct MediaGridCell: View {
                             .font(.caption2.monospacedDigit().weight(.medium))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(.regularMaterial, in: Capsule())
+                            .foregroundStyle(.white)
+                            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 3))
                             .padding(6)
                     }
                 }
@@ -452,12 +493,22 @@ private struct MediaGridCell: View {
     }
 }
 
+private extension LibraryItemSummary {
+    var hasActiveDownload: Bool {
+        guard let latestDownloadState else { return false }
+        return [DownloadJobState.created, .resolving, .ready, .queued, .downloading, .postProcessing]
+            .contains(latestDownloadState)
+    }
+}
+
 struct LocalStatusLabel: View {
     let item: LibraryItemSummary
     var iconOnly = false
 
     var body: some View {
-        if let status = item.localAssetStatus {
+        if item.hasActiveDownload, let state = item.latestDownloadState {
+            styledLabel(title: state.displayName, systemImage: "arrow.down.circle", color: .secondary)
+        } else if let status = item.localAssetStatus {
             styledLabel(
                 title: title(status),
                 systemImage: symbol(status),
@@ -472,8 +523,8 @@ struct LocalStatusLabel: View {
             )
         } else {
             styledLabel(
-                title: "Not downloaded",
-                systemImage: "icloud.and.arrow.down",
+                title: "Link only",
+                systemImage: "link",
                 color: .secondary
             )
         }

@@ -8,39 +8,37 @@ struct DownloadsLibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if library.completedDownloadCount > 0 || library.failedDownloadCount > 0 {
+            if library.destination != .activeDownloads, library.completedDownloadCount > 0 || library.failedDownloadCount > 0 {
                 historyActions
                 Divider()
             }
 
             List(selection: $library.selectedDownloadJobID) {
-                if download.shouldShowToolSetup {
+                if library.destination == .activeDownloads, download.shouldShowToolSetup {
                     ToolSetupView(model: download)
                         .listRowSeparator(.hidden)
                 }
 
-                if download.phase != .idle {
-                    DownloadStatusView(model: download)
+                if library.destination == .activeDownloads, download.phase != .idle {
+                    DownloadStatusView(model: download, addLink: { library.presentQuickAdd() })
                         .listRowSeparator(.hidden)
                 }
 
-                if library.downloadJobs.isEmpty, !download.phase.isBusy {
+                if library.downloadJobs.isEmpty, !library.isLoading,
+                   library.destination != .activeDownloads || (download.phase == .idle && !download.shouldShowToolSetup) {
                     emptyState
                         .frame(maxWidth: .infinity, minHeight: 320)
                         .listRowSeparator(.hidden)
                 } else {
-                    ForEach(library.downloadJobs) { job in
+                    ForEach(library.downloadJobs.filter { $0.id != download.currentDownloadJobID }) { job in
                         DownloadJobRow(
                             job: job,
                             item: library.items.first { $0.id == job.mediaItemID },
-                            reveal: {
-                                guard let item = library.items.first(where: { $0.id == job.mediaItemID }) else {
-                                    return
-                                }
-                                library.revealLocalFile(item)
-                            },
+                            file: library.verifiedFile(for: job),
+                            reveal: { library.revealDownload(job) },
                             retry: {
                                 download.retryDownload(job.id)
+                                library.showDownloadQueue()
                             }
                         )
                         .tag(job.id)
@@ -52,10 +50,8 @@ struct DownloadsLibraryView: View {
                     }
                 }
 
-                if !download.processLog.isEmpty || download.phase.isBusy {
-                    DisclosureGroup("Activity Log") {
-                        TerminalLogView(model: download)
-                    }
+                if library.destination == .activeDownloads, !download.processLog.isEmpty || download.phase.isBusy {
+                    TerminalLogView(model: download)
                 }
             }
             .listStyle(.inset)
@@ -120,14 +116,19 @@ struct DownloadsLibraryView: View {
         } description: {
             Text(emptyDescription)
         } actions: {
-            Button("Add Link") { library.presentQuickAdd() }
-                .buttonStyle(.borderedProminent)
-                .tint(VidindirTheme.accent)
+            if !library.searchText.isEmpty {
+                Button("Clear Search") { library.searchText = "" }
+            } else {
+                Button("Add Link") { library.presentQuickAdd() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(VidindirTheme.accent)
+            }
         }
     }
 
     private var emptyTitle: String {
-        switch library.destination {
+        if !library.searchText.isEmpty { return "No matching downloads" }
+        return switch library.destination {
         case .activeDownloads: "No active downloads"
         case .completedDownloads: "No completed downloads"
         case .failedDownloads: "Nothing needs attention"
@@ -136,10 +137,11 @@ struct DownloadsLibraryView: View {
     }
 
     private var emptyDescription: String {
-        switch library.destination {
-        case .activeDownloads: "Queued and in-progress work on this Mac appears here."
-        case .completedDownloads: "Downloaded files stay linked to their library items."
-        case .failedDownloads: "Failed, cancelled, and interrupted downloads appear here with a clear reason."
+        if !library.searchText.isEmpty { return "Try another title or clear the search." }
+        return switch library.destination {
+        case .activeDownloads: "Add a link to start a download."
+        case .completedDownloads: "Finished downloads will appear here."
+        case .failedDownloads: "Failed and interrupted downloads appear here."
         default: "Your device-specific download history appears here."
         }
     }
@@ -173,8 +175,12 @@ struct DownloadsLibraryView: View {
 private struct DownloadJobRow: View {
     let job: DownloadJob
     let item: LibraryItemSummary?
+    let file: URL?
     let reveal: () -> Void
     let retry: () -> Void
+
+    private var missing: Bool { job.state == .completed && file == nil }
+    private var showsProgress: Bool { job.state == .downloading }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -182,25 +188,28 @@ private struct DownloadJobRow: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(item?.mediaItem.displayTitle ?? "Media download")
+                    Text(file?.lastPathComponent ?? item?.mediaItem.displayTitle ?? "Media download")
                         .font(.body.weight(.medium))
-                        .lineLimit(1)
+                        .lineLimit(2)
 
                     Spacer(minLength: 8)
                     rowAction
                 }
 
                 HStack(spacing: 6) {
-                    Label(job.state.displayName, systemImage: statusSymbol)
+                    Label(missing ? "File missing" : job.state.displayName, systemImage: statusSymbol)
                         .foregroundStyle(statusColor)
                     Text("·")
-                    Text(job.mediaKind == .audio ? "Audio" : "Video")
                     if let container = job.container {
                         Text(container.uppercased())
                     }
+                    if let date = job.completedAt {
+                        Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                            .monospacedDigit()
+                    }
                     Spacer(minLength: 8)
                     if let fraction = job.progressFraction,
-                       job.state != .completed {
+                       showsProgress {
                         Text(fraction, format: .percent.precision(.fractionLength(0)))
                             .monospacedDigit()
                     }
@@ -209,7 +218,7 @@ private struct DownloadJobRow: View {
                 .foregroundStyle(.secondary)
 
                 if let fraction = job.progressFraction,
-                   job.state != .completed {
+                   showsProgress {
                     ProgressView(value: fraction)
                         .progressViewStyle(.linear)
                         .controlSize(.small)
@@ -246,7 +255,11 @@ private struct DownloadJobRow: View {
 
     @ViewBuilder
     private var rowAction: some View {
-        if job.state == .completed {
+        if missing {
+            Button("Download Again", action: retry)
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+        } else if job.state == .completed {
             Button("Show in Finder", action: reveal)
                 .buttonStyle(.borderless)
                 .controlSize(.small)
@@ -259,7 +272,7 @@ private struct DownloadJobRow: View {
 
     private var statusSymbol: String {
         switch job.state {
-        case .completed: "checkmark.circle.fill"
+        case .completed: missing ? "questionmark.circle" : "checkmark.circle"
         case .failed: "exclamationmark.triangle.fill"
         case .cancelled: "xmark.circle"
         case .paused: "pause.circle"
@@ -270,7 +283,7 @@ private struct DownloadJobRow: View {
 
     private var statusColor: Color {
         switch job.state {
-        case .completed: VidindirTheme.success
+        case .completed: missing ? .orange : .secondary
         case .failed: .red
         case .cancelled: .secondary
         case .interrupted: .orange

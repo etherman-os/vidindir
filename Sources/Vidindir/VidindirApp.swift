@@ -141,8 +141,7 @@ struct VidindirApp: App {
                 DownloadCoordinator(
                     libraryRepository: libraryRepository,
                     downloadRepository: downloadRepository,
-                    backend: downloadBackend,
-                    metadataResolver: metadataResolver
+                    backend: downloadBackend
                 )
             )
         } catch {

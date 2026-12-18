@@ -50,7 +50,7 @@ final class AppModel: ObservableObject {
     private var engineUpdateTask: Task<Void, Never>?
     private var engineUpdateSchedulerTask: Task<Void, Never>?
     private var didBootstrap = false
-    private var currentDownloadJobID: DownloadJobID?
+    @Published private(set) var currentDownloadJobID: DownloadJobID?
 
     private static let responsibleUseKey = "legal.responsibleUseAccepted"
 
@@ -144,8 +144,10 @@ final class AppModel: ObservableObject {
         return engineUpdateResult?.message ?? "Automatic engine updates are enabled."
     }
 
+    private var runningFormat: DownloadFormat?
+
     var postProcessingLabel: String {
-        selectedFormat == .mp3 ? "Converting audio to MP3…" : "Merging audio and video…"
+        (runningFormat ?? selectedFormat) == .mp3 ? "Converting audio to MP3…" : "Merging audio and video…"
     }
 
     func bootstrap() {
@@ -165,7 +167,7 @@ final class AppModel: ObservableObject {
     }
 
     func selectFormat(_ format: DownloadFormat) {
-        guard !phase.isBusy, format != selectedFormat else { return }
+        guard !isEnqueuingDownload, format != selectedFormat else { return }
         selectedFormat = format
         preferences.selectedFormat = format
         selectedQuality = preferences.quality(for: format)
@@ -173,13 +175,13 @@ final class AppModel: ObservableObject {
     }
 
     func selectQuality(_ quality: DownloadQuality) {
-        guard !phase.isBusy, quality != selectedQuality else { return }
+        guard !isEnqueuingDownload, quality != selectedQuality else { return }
         selectedQuality = quality
         preferences.setQuality(quality, for: selectedFormat)
     }
 
     func chooseDestinationDirectory() {
-        guard !phase.isBusy else { return }
+        guard !isEnqueuingDownload else { return }
 
         let panel = NSOpenPanel()
         panel.title = "Choose a download folder"
@@ -204,7 +206,9 @@ final class AppModel: ObservableObject {
         if isInstallingTools || !engineStatus.isReady { return "Prepare the download engine before starting a download." }
         if isEnqueuingDownload { return "Another request is being added to the queue. Try again in a moment." }
         if downloadCoordinator == nil && phase.isBusy { return "Wait for the current download to finish." }
-        if !FileManager.default.isWritableFile(atPath: destinationDirectory.path) {
+        var isDirectory: ObjCBool = false
+        if !FileManager.default.fileExists(atPath: destinationDirectory.path, isDirectory: &isDirectory)
+            || !isDirectory.boolValue || !FileManager.default.isWritableFile(atPath: destinationDirectory.path) {
             return "Choose a writable download folder and try again."
         }
         return nil
@@ -232,6 +236,7 @@ final class AppModel: ObservableObject {
             return
         }
 
+        runningFormat = request.format
         linkText = request.sourceURL.absoluteString
         isDownloadOperationActive = true
         phase = .preparing
@@ -290,7 +295,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startDownloads(_ items: [MediaItem]) async throws -> DownloadBatchEnqueueResult {
+    func startDownloads(_ items: [MediaItem], skipMatchingFiles: Bool = false) async throws -> DownloadBatchEnqueueResult {
         if let downloadBlocker { throw DownloadSubmissionError(message: downloadBlocker) }
         guard let downloadCoordinator else {
             throw DownloadSubmissionError(message: "The download queue is unavailable.")
@@ -314,7 +319,7 @@ final class AppModel: ObservableObject {
 
         isEnqueuingDownload = true
         defer { isEnqueuingDownload = false }
-        return await downloadCoordinator.enqueueBatch(entries)
+        return await downloadCoordinator.enqueueBatch(entries, skipMatchingFiles: skipMatchingFiles)
     }
 
     func retryFailedDownload() {
@@ -338,8 +343,21 @@ final class AppModel: ObservableObject {
         linkText = ""
     }
 
+    func validateCurrentDownload() {
+        guard phase == .completed else { return }
+        guard let url = currentOutputURL, LocalAssetVerifier.isPresent(url) else {
+            resetForNewDownload()
+            return
+        }
+    }
+
     func revealCurrentDownload() {
-        revealURL(currentOutputURL ?? destinationDirectory)
+        validateCurrentDownload()
+        guard let currentOutputURL else {
+            alert = AppAlert(title: "File missing", message: "Download a new copy from History.")
+            return
+        }
+        revealURL(currentOutputURL)
     }
 
     func copyProcessLog() {
@@ -452,14 +470,14 @@ final class AppModel: ObservableObject {
 
         case .queued:
             if currentDownloadJobID == nil {
-                phase = .idle
-                currentOutputURL = nil
+                resetForNewDownload()
             }
             hasPendingDownloads = true
             downloadActivityRevision &+= 1
 
         case .started(let jobID, let request):
             failedJobID = nil
+            runningFormat = request.format
             currentDownloadJobID = jobID
             hasPendingDownloads = true
             isDownloadOperationActive = true
@@ -602,6 +620,7 @@ final class AppModel: ObservableObject {
         case .completed(var record):
             record.title = currentTitle
             currentOutputURL = record.outputFileURL
+            currentTitle = record.outputFileURL?.lastPathComponent ?? currentTitle
             phase = .completed
             metrics.fractionCompleted = 1
 
@@ -643,6 +662,9 @@ final class AppModel: ObservableObject {
         }
         if lowercased.contains("private") || lowercased.contains("sign in") || lowercased.contains("login") {
             return "This content requires an account or is not publicly accessible."
+        }
+        if lowercased.contains("requested format is not available") {
+            return "This source has no matching format. Try Best quality or a different format."
         }
         if lowercased.contains("video unavailable") || lowercased.contains("not available") {
             return "This media is unavailable or restricted in your region."

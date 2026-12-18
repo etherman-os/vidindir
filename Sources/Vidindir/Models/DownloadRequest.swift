@@ -42,7 +42,7 @@ public struct DownloadRequest: Equatable, Hashable, Sendable {
     public func validateForDownload() throws {
         guard let scheme = sourceURL.scheme?.lowercased(),
               scheme == "https" || scheme == "http",
-              sourceURL.host != nil else {
+              sourceURL.host?.isEmpty == false else {
             throw ValidationError.invalidURL
         }
 
